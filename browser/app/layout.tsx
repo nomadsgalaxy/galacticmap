@@ -3,7 +3,7 @@ import { SiteShell } from "@/app/_components/SiteShell";
 import { SaveWarning } from "../_components/SaveWarning";
 import logo from "@/public/logo.svg";
 
-export { viewport } from "@/app/layout";
+export { viewport } from "@/app/_components/SiteShell";
 
 export const metadata: Metadata = {
   title: "Galactic Map",

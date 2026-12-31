@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/app/_components/PageHeader";
-import { requireInstanceAdmin, getAdminOverview } from "@/app/lib/admin";
-import { adminUnpublishShare } from "@/app/lib/admin-actions";
+import { requireInstanceAdmin, getAdminOverview, countOpenFeedback, listFeedback } from "@/app/lib/admin";
+import { adminDeleteFeedback, adminSetFeedbackDone, adminUnpublishShare } from "@/app/lib/admin-actions";
 
 export default function AdminPage() {
   return (
@@ -26,7 +26,11 @@ function Stat({ label, value }: { label: string; value: number }) {
 
 async function Admin() {
   await requireInstanceAdmin(); // 404 to non-admins
-  const { stats, users, boards, shares } = await getAdminOverview();
+  const [{ stats, users, boards, shares }, feedback, openFeedback] = await Promise.all([
+    getAdminOverview(),
+    listFeedback(),
+    countOpenFeedback(),
+  ]);
 
   return (
     <div className="space-y-8">
@@ -44,6 +48,45 @@ async function Admin() {
           <Stat label="Groups" value={stats.groups} />
           <Stat label="Pending sugg." value={stats.pendingSuggestions} />
         </div>
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-on-surface-variant">Feedback ({openFeedback} open)</h2>
+        {feedback.length === 0 ? (
+          <p className="rounded-panel border border-dashed border-outline-variant bg-surface-container-low p-4 text-center text-sm text-on-surface-variant">No feedback yet.</p>
+        ) : (
+          <ul className="space-y-2">
+            {feedback.map((f) => {
+              const email = f.user?.email ?? f.email;
+              return (
+                <li key={f.id} className="flex items-start gap-3 rounded-panel border border-outline-variant bg-surface-container p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="whitespace-pre-wrap break-words text-sm text-on-surface">{f.message}</p>
+                    <div className="mt-1 break-words text-xs text-on-surface-variant">
+                      {f.doneAt && "Done · "}{f.kind} · {f.createdAt.toLocaleString()} ·{" "}
+                      {email ? <a href={`mailto:${encodeURIComponent(email)}`} className="text-primary hover:underline">{email}</a> : "no email"}
+                      {f.email && !f.user && " (not verified)"}
+                      {f.page && ` · ${f.page}`}
+                    </div>
+                    {f.userAgent && <div className="mt-0.5 break-words text-xs text-on-surface-variant">{f.userAgent}</div>}
+                  </div>
+                  <form action={adminSetFeedbackDone.bind(null, f.id, !f.doneAt)}>
+                    <button className="rounded-control px-3 py-1.5 text-xs text-primary transition hover:bg-surface-variant active:scale-[.98]">
+                      {f.doneAt ? "Reopen" : "Done"}
+                    </button>
+                  </form>
+                  {f.doneAt && (
+                    <form action={adminDeleteFeedback.bind(null, f.id)}>
+                      <button className="rounded-control px-3 py-1.5 text-xs text-error transition hover:bg-error-container hover:text-on-error-container active:scale-[.98]">
+                        Delete
+                      </button>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       <section>

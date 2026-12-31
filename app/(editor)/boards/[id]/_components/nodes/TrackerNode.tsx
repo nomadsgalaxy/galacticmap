@@ -35,6 +35,7 @@ export const TrackerNode = memo(function TrackerNode({ id, data, selected }: Nod
 
   const persist = useCallback(
     (patch: Record<string, unknown>) => {
+      useCanvasStore.getState().pushHistory();
       setData(id, patch);
       void updateNodeData(boardId, id, patch);
     },

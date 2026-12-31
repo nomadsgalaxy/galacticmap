@@ -25,8 +25,8 @@ async function DangerZone() {
     <section className="mt-2 rounded-panel border border-error/40 bg-error-container/20 p-4">
       <h2 className="text-sm font-semibold text-on-surface">Delete your account</h2>
       <p className="mb-4 mt-1 text-sm text-on-surface-variant">
-        Permanently deletes your account and everything in it — every board you created, their nodes and
-        connectors, and your uploaded images. This can&apos;t be undone. Export anything you want to keep
+        Permanently deletes your account, every board that only you own, and the images on them. Boards with
+        another owner stay with them, and so do images you added to other people&apos;s boards. This can&apos;t be undone. Export anything you want to keep
         first (each board has an Export option on the dashboard).
       </p>
       <DeleteAccount email={user.email} />

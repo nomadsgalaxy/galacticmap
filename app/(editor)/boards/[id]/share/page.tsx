@@ -25,7 +25,7 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
 
 async function Share({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const userId = await requireUserId();
+  const userId = await requireUserId(`/boards/${id}/share`);
   const role = await getUserRole(userId, id);
   if (role !== "OWNER" && role !== "TEAM") notFound();
 
@@ -43,8 +43,8 @@ async function Share({ params }: { params: Promise<{ id: string }> }) {
       <section className="mb-6 rounded-panel border border-outline-variant bg-surface-container p-4">
         <h2 className="mb-1 text-sm font-semibold">Public board</h2>
         <p className="mb-3 text-xs text-on-surface-variant">
-          Publishes a live, read-only view (text, swatches, links — no hidden notes) that updates as
-          you edit. Visitors&apos; suggestions appear on your board in real time as hazy ghosts — hover or
+          Publishes a live, read-only view of everything on it, images included, that updates as
+          you edit. Hidden notes stay private. Visitors&apos; suggestions appear on your board in real time as hazy ghosts — hover or
           click one to accept or discard it. They never change the board until you adopt them. This list
           is a bulk fallback: accept or reject a whole submission at once.
         </p>

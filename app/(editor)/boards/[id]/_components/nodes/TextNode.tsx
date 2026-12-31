@@ -119,7 +119,10 @@ export const TextNode = memo(function TextNode({ id, data, selected }: NodeProps
 
   const commit = () => {
     setEditing(false);
-    if (val !== text) {
+    // Escape commits, and then so does the blur as the editor goes away. Compare with the store, not this render.
+    const saved = (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as { text?: string } | undefined)?.text ?? "";
+    if (val !== text && val !== saved) {
+      useCanvasStore.getState().pushHistory(); // so undo takes back the words, not the whole card
       setData(id, { text: val });
       void updateNodeData(boardId, id, { text: val });
     }

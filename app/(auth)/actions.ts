@@ -58,7 +58,7 @@ export async function signupAction(_prev: AuthFormState, formData: FormData): Pr
   await prisma.user.create({ data: { email, name: parsed.data.name ?? null, passwordHash } });
 
   try {
-    await signIn("credentials", { email, password: parsed.data.password, redirectTo: "/" });
+    await signIn("credentials", { email, password: parsed.data.password, redirectTo: safeCallback(formData.get("callbackUrl")) });
   } catch (error) {
     if (error instanceof AuthError) return { error: "Account created — please log in." };
     throw error;

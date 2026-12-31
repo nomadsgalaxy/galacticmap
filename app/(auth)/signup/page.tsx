@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { passwordLoginEnabled } from "@/app/lib/auth-config";
 import { SignupForm } from "./SignupForm";
 
-export default function SignupPage({ searchParams }: { searchParams: Promise<unknown> }) {
+export default function SignupPage({ searchParams }: { searchParams: Promise<{ callbackUrl?: string }> }) {
   return (
     <main className="mx-auto flex min-h-[100dvh] max-w-sm flex-col justify-center gap-6 p-8">
       <div className="text-center">
@@ -17,8 +17,8 @@ export default function SignupPage({ searchParams }: { searchParams: Promise<unk
   );
 }
 
-async function Gate({ searchParams }: { searchParams: Promise<unknown> }) {
-  await searchParams; // read request data so this evaluates at runtime (env-gated, like /login)
+async function Gate({ searchParams }: { searchParams: Promise<{ callbackUrl?: string }> }) {
+  const { callbackUrl } = await searchParams; // also read request data so this evaluates at runtime (env-gated, like /login)
   if (!passwordLoginEnabled()) redirect("/login"); // OAuth-only instance: no password sign-up
-  return <SignupForm />;
+  return <SignupForm callbackUrl={callbackUrl} />;
 }

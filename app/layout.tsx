@@ -1,5 +1,6 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import { SiteShell } from "./_components/SiteShell";
+import { sendFeedback } from "@/app/lib/feedback-actions";
 
 export const metadata: Metadata = {
   title: "Galactic Map",
@@ -7,15 +8,7 @@ export const metadata: Metadata = {
   icons: { icon: "/logo.svg" },
 };
 
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  // mobile browser chrome matches the app surface (light/dark)
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fffbff" },
-    { media: "(prefers-color-scheme: dark)", color: "#1d1b1e" },
-  ],
-};
+export { viewport } from "./_components/SiteShell";
 
 export default function RootLayout({
   children,
@@ -24,6 +17,7 @@ export default function RootLayout({
 }>) {
   return (
     <SiteShell
+      sendFeedback={sendFeedback}
       footerLinks={
         <>
           <span className="mx-1.5 text-outline-variant" aria-hidden="true">·</span>

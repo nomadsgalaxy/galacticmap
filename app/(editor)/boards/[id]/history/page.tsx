@@ -1,9 +1,10 @@
 import { Suspense } from "react";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { PageHeader } from "@/app/_components/PageHeader";
+import { RestoreVersionButton } from "@/app/_components/RestoreVersionButton";
 import { requireUserId } from "@/app/lib/session";
 import { getBoardMeta, getUserRole } from "@/app/lib/boards";
-import { deleteVersion, listVersions, restoreVersion, saveVersion } from "@/app/lib/version-actions";
+import { deleteVersion, listVersions, saveVersion } from "@/app/lib/version-actions";
 
 export default function HistoryPage({ params }: { params: Promise<{ id: string }> }) {
   return (
@@ -17,7 +18,7 @@ export default function HistoryPage({ params }: { params: Promise<{ id: string }
 
 async function History({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const userId = await requireUserId();
+  const userId = await requireUserId(`/boards/${id}/history`);
   const role = await getUserRole(userId, id);
   if (role !== "OWNER" && role !== "TEAM") notFound();
 
@@ -31,7 +32,7 @@ async function History({ params }: { params: Promise<{ id: string }> }) {
         <h2 className="mb-1 text-sm font-semibold text-on-surface">Save a version</h2>
         <p className="mb-3 text-xs text-on-surface-variant">
           Snapshots the whole board (nodes, links, positions). Restoring replaces the current board
-          with the snapshot — so save one first if you want to keep the present state.
+          with the snapshot, and saves the current one here first.
         </p>
         <form
           action={async (fd: FormData) => {
@@ -69,17 +70,7 @@ async function History({ params }: { params: Promise<{ id: string }> }) {
                   {v.nodeCount} nodes · {v.edgeCount} links · {new Date(v.createdAt).toLocaleString()}
                 </div>
               </div>
-              <form
-                action={async () => {
-                  "use server";
-                  await restoreVersion(id, v.id);
-                  redirect(`/boards/${id}`);
-                }}
-              >
-                <button className="rounded-control bg-primary px-3 py-1.5 text-xs font-medium text-on-primary transition hover:opacity-90 active:scale-[.98]">
-                  Restore
-                </button>
-              </form>
+              <RestoreVersionButton boardId={id} versionId={v.id} />
               <form
                 action={async () => {
                   "use server";

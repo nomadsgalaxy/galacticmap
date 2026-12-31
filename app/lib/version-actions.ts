@@ -98,6 +98,7 @@ export async function restoreVersion(boardId: string, versionId: string): Promis
   const groups = Array.isArray(graph.groups) ? graph.groups : [];
   const nodeIds = new Set(nodes.map((n) => n.id));
 
+  await saveVersion(boardId); // so a restore can itself be undone
   await prisma.$transaction(async (tx) => {
     // Wipe current graph + groups (NodeGroup has no FK to Node, so wipe it explicitly).
     await tx.edge.deleteMany({ where: { boardId } });

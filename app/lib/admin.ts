@@ -18,6 +18,23 @@ export async function isInstanceAdmin(userId: string): Promise<boolean> {
   return !!u?.isInstanceAdmin;
 }
 
+export function countOpenFeedback(): Promise<number> {
+  return prisma.feedback.count({ where: { doneAt: null } });
+}
+
+/** Open feedback first, newest first within each half. */
+export async function listFeedback() {
+  const query = (done: boolean, take: number) =>
+    prisma.feedback.findMany({
+      where: { doneAt: done ? { not: null } : null },
+      orderBy: { createdAt: "desc" },
+      take,
+      include: { user: { select: { email: true } } },
+    });
+  const [open, done] = await Promise.all([query(false, 100), query(true, 20)]);
+  return [...open, ...done];
+}
+
 export async function getAdminOverview() {
   const [
     userCount, boardCount, nodeCount, edgeCount, assetCount,

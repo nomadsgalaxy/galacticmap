@@ -29,7 +29,7 @@ export function union(rs: Rect[]): Rect | null {
 
 const GAP = 40; // space left between a new node and its anchor
 const PAD = 20; // minimum clearance from every other node
-const overlaps = (a: Rect, b: Rect) =>
+export const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.w + PAD && b.x < a.x + a.w + PAD && a.y < b.y + b.h + PAD && b.y < a.y + a.h + PAD;
 
 // Free spot for a w×h node beside `anchor` in direction `dir`: tries the slot right next to it, then slides

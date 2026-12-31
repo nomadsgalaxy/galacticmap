@@ -29,6 +29,7 @@ import { CloudNode } from "@/app/(editor)/boards/[id]/_components/nodes/CloudNod
 import { VariablesProvider } from "@/app/(editor)/boards/[id]/_components/VariablesContext";
 import { AnimatedEdge } from "@/app/(editor)/boards/[id]/_components/edges/AnimatedEdge";
 import { toRFEdge } from "@/app/(editor)/boards/[id]/_components/edges/rfMap";
+import { useCanvasStore } from "@/app/(editor)/boards/[id]/_store/canvasStore";
 import { useColorMode } from "@/app/_components/useColorMode";
 
 // The public view reuses the editor's node + edge components (read-only) so the live board renders
@@ -73,13 +74,22 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
   const [allSuggestions, setAllSuggestions] = useState<CSuggestion[]>([]);
   const [ownId, setOwnId] = useState<string | null>(null);
   const [myVotes, setMyVotes] = useState<Record<string, number>>({}); // "sugId:tempId" -> 1|-1
-  const tmp = useRef(0);
   const suggesting = !embed && graph.suggestionsOpen; // embeds are view-only — never recommend additions
 
   // Anonymous author identity: an opaque token (per share) that gates editing this author's own pending
   // suggestion. Stored client-side only; the server keeps just its hash. Clearing storage = a fresh row.
   const authorToken = useRef<string>("");
   const suggestionId = useRef<string | null>(null);
+  const idKey = `gb-suggest-id:${secret}`;
+  // Each save replaces this visitor's whole pending suggestion, so nothing is sent until what they left here last
+  // time is back on the canvas.
+  const [restored, setRestored] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [saveError, setSaveError] = useState("");
+
+  // The cards are the editor's, and read these from its store. Someone coming from their own board would still
+  // have edit rights in there.
+  useEffect(() => useCanvasStore.setState({ canEdit: false, boardId: "", initialized: false }), []);
   useEffect(() => {
     try {
       const key = `gb-suggest-token:${secret}`;
@@ -96,17 +106,37 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
 
   // Reconcile the ghost layer with the server's current PENDING set (self-heals after accept/discard,
   // even if an incremental frame was missed).
+  const restoredOnce = useRef(false);
   const loadSuggestions = useCallback(async () => {
     if (embed) return; // embeds never fetch/show suggestions
     try {
       const res = await fetch(`/api/p/${secret}/suggestions`, { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
       const j = (await res.json()) as { suggestions?: CSuggestion[] };
       setAllSuggestions(j.suggestions ?? []);
+      if (restoredOnce.current) return;
+      restoredOnce.current = true;
+      let id: string | null = null;
+      try { id = localStorage.getItem(idKey); } catch { /* no storage: nothing to bring back */ }
+      const mine = id ? j.suggestions?.find((s) => s.id === id) : undefined;
+      if (mine) {
+        suggestionId.current = mine.id;
+        setOwnId(mine.id);
+        setName((n) => n || mine.authorName || "");
+        setProposed((p) => ({
+          nodes: [...mine.nodes.map((n) => ({ id: n.tempId, type: n.type as Tool, x: n.x, y: n.y, width: n.width ?? undefined, height: n.height ?? undefined, data: n.data })), ...p.nodes],
+          edges: [...mine.edges.map((e, i) => ({ id: `tmpe_was_${i}`, source: String(e.source), target: String(e.target) })), ...p.edges],
+        }));
+      }
+      setRestored(true);
     } catch {
-      /* keep last good */
+      // Keep the last good list. Before the first one arrives nothing can be sent, so say so; the poll tries again.
+      if (!restoredOnce.current) {
+        setSaveError("No connection");
+        setSave("error");
+      }
     }
-  }, [secret, embed]);
+  }, [secret, embed, idKey]);
 
   // ── Live updates (SSE; poll fallback) ──
   const lastJson = useRef<string>("");
@@ -226,7 +256,7 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
 
   // ── Live persistence: debounce the working set up to the server on every change (no "Submit"). ──
   useEffect(() => {
-    if (!suggesting) return;
+    if (!suggesting || !restored) return;
     // nothing to send and nothing to clear → skip the no-op POST (e.g. first paint)
     if (proposed.nodes.length === 0 && !suggestionId.current) return;
     const t = setTimeout(async () => {
@@ -254,6 +284,7 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
           const j = (await res.json().catch(() => ({}))) as { suggestionId?: string | null };
           if (j.suggestionId) {
             suggestionId.current = j.suggestionId;
+            try { localStorage.setItem(idKey, j.suggestionId); } catch { /* no storage */ }
             setOwnId(j.suggestionId);
           } else if (proposed.nodes.length === 0) {
             suggestionId.current = null; // cleared
@@ -261,14 +292,24 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
           }
           setSave("saved");
         } else {
-          setSave("error");
+          const j = (await res.json().catch(() => ({}))) as { error?: string; retryAfter?: number };
+          failed(j.error, res.status === 429 || res.status >= 500 ? j.retryAfter ?? 5 : null);
         }
       } catch {
-        setSave("error");
+        failed(undefined, 5);
       }
     }, PERSIST_MS);
-    return () => clearTimeout(t);
-  }, [proposed, name, suggesting, secret]);
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const failed = (why: string | undefined, seconds: number | null) => {
+      setSaveError(why ?? "No connection");
+      setSave("error");
+      if (seconds != null) again = setTimeout(() => setRetry((n) => n + 1), seconds * 1000);
+    };
+    return () => {
+      clearTimeout(t);
+      clearTimeout(again);
+    };
+  }, [proposed, name, suggesting, secret, restored, retry, idKey]);
 
   // Others' pending suggestions as read-only ghosts (my own renders from the editable proposal layer).
   const otherGhostNodes = useMemo<Node[]>(() => {
@@ -432,14 +473,14 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
 
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target || c.source === c.target) return;
-    setProposed((p) => ({ ...p, edges: [...p.edges, { id: `tmpe_${tmp.current++}`, source: c.source!, target: c.target! }] }));
+    setProposed((p) => ({ ...p, edges: [...p.edges, { id: `tmpe_${crypto.randomUUID()}`, source: c.source!, target: c.target! }] }));
   }, []);
 
   const addProposed = useCallback(
     (type: Tool, data: Record<string, unknown>) => {
       const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
       const off = (proposed.nodes.length % 6) * 18;
-      const node: PNode = { id: `tmp_${tmp.current++}`, type, x: c.x + off, y: c.y + off, data };
+      const node: PNode = { id: `tmp_${crypto.randomUUID()}`, type, x: c.x + off, y: c.y + off, data };
       if (type === "swatch") {
         node.width = 120;
         node.height = 120;
@@ -492,6 +533,7 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
           onAdd={addProposed}
           onClear={clearProposal}
           save={save}
+          error={saveError}
         />
       )}
 
@@ -587,6 +629,7 @@ function ProposePanel({
   onAdd,
   onClear,
   save,
+  error,
 }: {
   count: number;
   name: string;
@@ -594,6 +637,7 @@ function ProposePanel({
   onAdd: (type: Tool, data: Record<string, unknown>) => void;
   onClear: () => void;
   save: SaveState;
+  error: string;
 }) {
   const [open, setOpen] = useState(false);
   const [tool, setTool] = useState<Tool>("text");
@@ -708,7 +752,7 @@ function ProposePanel({
       {err && <p className="mb-2 text-xs text-error">{err}</p>}
 
       <div className="flex items-center justify-between gap-2">
-        <SaveDot save={save} count={count} />
+        <SaveDot save={save} count={count} error={error} />
         <button
           onClick={onClear}
           disabled={count === 0}
@@ -721,9 +765,9 @@ function ProposePanel({
   );
 }
 
-function SaveDot({ save, count }: { save: SaveState; count: number }) {
+function SaveDot({ save, count, error }: { save: SaveState; count: number; error: string }) {
   if (count === 0) return <span className="text-[11px] text-on-surface-variant">No suggestions yet</span>;
   if (save === "saving") return <span className="flex items-center gap-1 text-[11px] text-on-surface-variant"><Loader2 size={12} className="animate-spin" /> Saving…</span>;
-  if (save === "error") return <span className="text-[11px] text-error">Couldn&apos;t save — retrying</span>;
+  if (save === "error") return <span className="text-[11px] text-error">Couldn&apos;t save: {error}</span>;
   return <span className="flex items-center gap-1 text-[11px] text-on-surface-variant"><Check size={12} className="text-primary" /> Saved · {count} live</span>;
 }

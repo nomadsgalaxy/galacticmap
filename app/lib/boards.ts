@@ -167,16 +167,33 @@ export async function listInvitations(boardId: string) {
 }
 
 /** Boards the user is a member of (per-user, dynamic — call inside <Suspense>). */
+/** The user's boards, last worked on first, each with a picture from it to recognise it by. */
 export async function listBoardsForUser(userId: string) {
-  return prisma.board.findMany({
+  const boards = await prisma.board.findMany({
     where: { memberships: { some: { userId } } },
-    orderBy: { updatedAt: "desc" },
     select: {
       id: true,
       title: true,
       updatedAt: true,
       _count: { select: { nodes: true } },
       memberships: { where: { userId }, select: { role: true } },
+      nodes: { orderBy: { updatedAt: "desc" }, take: 1, select: { updatedAt: true } },
+      edges: { orderBy: { updatedAt: "desc" }, take: 1, select: { updatedAt: true } },
     },
   });
+  const pictures = await prisma.node.findMany({
+    where: { type: "image", boardId: { in: boards.map((b) => b.id) } },
+    distinct: ["boardId"],
+    orderBy: { createdAt: "asc" },
+    select: { boardId: true, data: true },
+  });
+  const cover = new Map(pictures.map((p) => [p.boardId, (p.data as { assetId?: string } | null)?.assetId]));
+  return boards
+    .map(({ nodes, edges, ...b }) => ({
+      ...b,
+      cover: cover.get(b.id),
+      // Board.updatedAt only moves when the board itself is renamed, not when its cards change.
+      updatedAt: new Date(Math.max(...[b, ...nodes, ...edges].map((x) => x.updatedAt.getTime()))),
+    }))
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 }

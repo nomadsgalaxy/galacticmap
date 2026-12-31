@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 // Real client IP, honoring a configured number of trusted reverse-proxy hops.
 // X-Forwarded-For is client-spoofable on the left, so we take the rightmost-from-trusted-hop.
-export function getClientIp(req: Request): string {
+export function getClientIp(req: { headers: Pick<Headers, "get"> }): string {
   const hops = Number.parseInt(process.env.TRUSTED_PROXY_HOPS ?? "0", 10) || 0;
   const xff = req.headers.get("x-forwarded-for");
   if (hops > 0 && xff) {

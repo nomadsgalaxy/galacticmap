@@ -13,7 +13,7 @@ export default function LoginPage({ searchParams }: { searchParams: Promise<{ ca
         {/* eslint-disable-next-line @next/next/no-img-element -- static brand mark, no optimization needed */}
         <img src="/logo.svg" alt="" width={44} height={44} className="mx-auto mb-3 rounded-md" />
         <h1 className="text-2xl font-bold tracking-tight text-on-background">Sign in to Galactic Map</h1>
-        <p className="mt-1 text-sm text-on-surface-variant">Welcome back.</p>
+        <p className="mt-1 text-sm text-on-surface-variant">A moodboard and mind-map canvas for images, notes and links.</p>
       </div>
 
       <Suspense fallback={<p className="text-center text-sm text-on-surface-variant">Loading…</p>}>
@@ -75,7 +75,7 @@ async function SignInOptions({ searchParams }: { searchParams: Promise<{ callbac
       {passwordOn && (
         <p className="text-center text-sm text-on-surface-variant">
           No account?{" "}
-          <Link href="/signup" className="font-medium text-primary hover:underline">
+          <Link href={callbackUrl === "/" ? "/signup" : `/signup?callbackUrl=${encodeURIComponent(callbackUrl)}`} className="font-medium text-primary hover:underline">
             Sign up
           </Link>
         </p>

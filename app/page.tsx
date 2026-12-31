@@ -4,8 +4,9 @@ import { LayoutGrid } from "lucide-react";
 import { signOut } from "@/auth";
 import { requireUserId } from "@/app/lib/session";
 import { listBoardsForUser } from "@/app/lib/boards";
-import { createBoard, deleteBoard } from "@/app/lib/board-actions";
-import { isInstanceAdmin } from "@/app/lib/admin";
+import { createBoard } from "@/app/lib/board-actions";
+import { countOpenFeedback, isInstanceAdmin } from "@/app/lib/admin";
+import { DeleteBoardButton } from "@/app/_components/DeleteBoardButton";
 import { ImportBoardButton } from "@/app/_components/ImportBoardButton";
 
 export default function DashboardPage() {
@@ -22,6 +23,8 @@ async function Dashboard() {
   const userId = await requireUserId(); // redirects to /login if not signed in
   const [boards, admin] = await Promise.all([listBoardsForUser(userId), isInstanceAdmin(userId)]);
 
+  const openFeedback = admin ? await countOpenFeedback() : 0;
+
   return (
     <>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-y-2">
@@ -32,7 +35,7 @@ async function Dashboard() {
               href="/admin"
               className="rounded-control border border-primary/40 bg-primary-container px-3 py-1.5 text-sm font-medium text-on-primary-container transition hover:opacity-90 active:scale-[.98]"
             >
-              Admin
+              Admin{openFeedback > 0 && ` · ${openFeedback} feedback`}
             </Link>
           )}
           <Link
@@ -101,18 +104,22 @@ async function Dashboard() {
                 className="group relative rounded-panel border border-outline-variant bg-surface-container p-4 transition hover:-translate-y-0.5 hover:border-primary hover:shadow-elev-2"
               >
                 <Link href={`/boards/${b.id}`} className="block">
+                  {b.cover && (
+                    // eslint-disable-next-line @next/next/no-img-element -- private upload, served with the session cookie
+                    <img src={`/api/assets/${b.cover}`} alt="" loading="lazy" className="mb-3 h-28 w-full rounded-control object-cover" />
+                  )}
                   <div className="mb-2 flex items-center justify-between">
                     <span className="rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-on-secondary-container">
                       {role}
                     </span>
-                    <span className="text-xs tabular-nums text-on-surface-variant">{b._count.nodes} items</span>
+                    <span className="text-xs tabular-nums text-on-surface-variant">{b._count.nodes} {b._count.nodes === 1 ? "item" : "items"}</span>
                   </div>
                   <h2 className="truncate font-medium text-on-surface">{b.title}</h2>
                   <p className="mt-1 text-xs text-on-surface-variant">
                     Updated {new Date(b.updatedAt).toLocaleDateString()}
                   </p>
                 </Link>
-                <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                <div className="absolute bottom-3 right-2 flex gap-1 rounded bg-surface-container opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
                   {(role === "OWNER" || role === "TEAM") && (
                     <a
                       href={`/api/boards/${b.id}/export`}
@@ -122,16 +129,7 @@ async function Dashboard() {
                       Export
                     </a>
                   )}
-                  {role === "OWNER" && (
-                    <form action={deleteBoard.bind(null, b.id)}>
-                      <button
-                        className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-error-container hover:text-on-error-container"
-                        title="Delete board"
-                      >
-                        Delete
-                      </button>
-                    </form>
-                  )}
+                  {role === "OWNER" && <DeleteBoardButton id={b.id} title={b.title} />}
                 </div>
               </li>
             );
