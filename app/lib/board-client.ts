@@ -1,11 +1,11 @@
 // Everything the canvas saves or loads goes through this module. This is the hosted edition's version: Server
 // Actions and API routes. The browser edition (browser/) swaps in browser/board-client.ts, which has the same
 // exports backed by IndexedDB, so an export added here needs one there too.
+import * as actions from "@/app/(editor)/boards/[id]/actions";
 import type { GroupDTO as Group } from "@/app/lib/tag-actions";
 
 export {
-  createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, swapEdgeEnds, syncBoardGraph,
-  toggleCollapse, updateEdgeLabel, updateEdgeStyle, updateNodeData,
+  createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, syncBoardGraph, toggleCollapse,
 } from "@/app/(editor)/boards/[id]/actions";
 export { generateMap, expandNodeAI, summarizeBranch } from "@/app/lib/ai-actions";
 export { saveVersion } from "@/app/lib/version-actions";
@@ -13,6 +13,20 @@ export { addTagsToNodes, createGroup, deleteGroup, updateGroup } from "@/app/lib
 export { renameBoard } from "@/app/lib/board-actions";
 export { acceptSuggestion, discardSuggestionItems } from "@/app/lib/share-actions";
 export type GroupDTO = Group;
+
+/** Window event for a save that failed. The canvas shows it and keeps offering to send everything again. */
+export const SAVE_FAILED = "gb-save-failed";
+
+// Cards and the Inspector call these without waiting for them, so a failure has to announce itself.
+const announced = <A extends unknown[], R>(save: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+  save(...args).catch((e) => {
+    window.dispatchEvent(new Event(SAVE_FAILED));
+    throw e;
+  });
+export const updateNodeData = announced(actions.updateNodeData);
+export const updateEdgeStyle = announced(actions.updateEdgeStyle);
+export const updateEdgeLabel = announced(actions.updateEdgeLabel);
+export const swapEdgeEnds = announced(actions.swapEdgeEnds);
 
 /** True when there's a server: sharing, suggestions, versions, collaboration and link previews need one. */
 export const HOSTED: boolean = true;

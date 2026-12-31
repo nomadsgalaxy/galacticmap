@@ -49,7 +49,7 @@ import { useModKey } from "@/app/_components/useModKey";
 import { useColorMode } from "@/app/_components/useColorMode";
 import { exportPdf, exportPng, exportSvg } from "./exportImage";
 import {
-  HOSTED, createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, syncBoardGraph, toggleCollapse, updateNodeData, updateEdgeStyle,
+  HOSTED, SAVE_FAILED, createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, syncBoardGraph, toggleCollapse, updateNodeData, updateEdgeStyle,
   savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
   addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
 } from "@/app/lib/board-client";
@@ -433,11 +433,15 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const chainStart = useRef<string | null>(null);
 
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when any save fails, and kept until everything has been sent again: a later save that works would
+  // otherwise show "Saved" over the one that was lost.
+  const unsaved = useRef(false);
   const markSaving = useCallback(() => setSave("saving"), []);
   const markSaved = useCallback(() => {
-    setSave("saved");
     if (savedTimer.current) clearTimeout(savedTimer.current);
-    savedTimer.current = setTimeout(() => setSave("idle"), 1500);
+    if (unsaved.current) return setSave("error");
+    setSave("saved");
+    savedTimer.current = setTimeout(() => setSave((s) => (s === "saved" ? "idle" : s)), 1500);
   }, []);
 
   // Fire-and-forget live broadcast to public spectators (drag positions + refresh pings). The server
@@ -456,13 +460,15 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     [boardId, canEdit],
   );
 
-  // Set when any save fails, and kept until everything has been sent again: a later save that works would
-  // otherwise show "Saved" over the one that was lost.
-  const unsaved = useRef(false);
   const markFailed = useCallback(() => {
     unsaved.current = true;
     setSave("error");
   }, []);
+  // Cards and the Inspector save on their own, outside runSaving. This is how their failures get here.
+  useEffect(() => {
+    window.addEventListener(SAVE_FAILED, markFailed);
+    return () => window.removeEventListener(SAVE_FAILED, markFailed);
+  }, [markFailed]);
 
   const runSaving = useCallback(
     async <T,>(p: Promise<T>): Promise<T | undefined> => {
@@ -978,7 +984,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         broadcastLive({ type: "refresh" }); // sync spectators to the persisted positions
       })
       .catch(() => markFailed());
-  }, [boardId, markSaving, markSaved, broadcastLive]);
+  }, [boardId, markSaving, markSaved, broadcastLive, markFailed]);
 
   const scheduleFlush = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -1417,11 +1423,11 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
   // Edits save as they happen, so this only has work to do after one failed: send everything here again.
   const retryFailedSaves = useCallback(async () => {
-    if (collabOn || !unsaved.current) return;
+    if (!unsaved.current) return;
     const { nodes: ns, edges: es } = useCanvasStore.getState();
     unsaved.current = false; // a save that fails meanwhile sets it again
     await runSaving(syncBoardGraph(boardId, ns.map(syncNode), es.map(syncEdge), { nodes: [], edges: [] }));
-  }, [boardId, runSaving, collabOn]);
+  }, [boardId, runSaving]);
 
   const setCollapsedFor = useCallback(
     (id: string, collapsed: boolean) => {
@@ -1642,7 +1648,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         setAiBusy(false);
       }
     },
-    [boardId, addNode],
+    [boardId, addNode, markFailed],
   );
 
   const runSummarize = useCallback(
@@ -1659,7 +1665,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         setAiBusy(false);
       }
     },
-    [boardId, addNode, jumpToNode],
+    [boardId, addNode, jumpToNode, markFailed],
   );
 
   const saveVersionNow = useCallback(() => {
@@ -2057,7 +2063,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
             {boardTitle}
           </button>
         )}
-        <SaveBadge status={save} />
+        <SaveBadge status={save} onRetry={retryFailedSaves} />
 
         {/* RAIL: grouped icon pills */}
         {canEdit && (
@@ -2955,7 +2961,7 @@ function MenuItem({ children, onClick, danger }: { children: React.ReactNode; on
   );
 }
 
-function SaveBadge({ status }: { status: SaveStatus }) {
+function SaveBadge({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {
   if (status === "idle") return null;
   const label = status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "Save failed";
   const cls =
@@ -2970,6 +2976,11 @@ function SaveBadge({ status }: { status: SaveStatus }) {
     >
       {status === "saved" && <Check size={13} className="text-primary" />}
       {label}
+      {status === "error" && (
+        <button type="button" onClick={onRetry} className="pointer-events-auto font-medium underline">
+          Try again
+        </button>
+      )}
     </div>
   );
 }

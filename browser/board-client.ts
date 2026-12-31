@@ -8,6 +8,7 @@ import { parseNodeData } from "@/app/lib/types";
 import { toImageBlob, type LocalAsset } from "./board-file";
 import { addAsset, updateBoard } from "./db";
 
+export { SAVE_FAILED } from "./db";
 export type GroupDTO = Group;
 export const HOSTED: boolean = false;
 export type NodePosition = { id: string; x: number; y: number; width?: number; height?: number; zIndex?: number };
