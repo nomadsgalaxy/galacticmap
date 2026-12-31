@@ -15,11 +15,13 @@ export async function createNode(
   position: { x: number; y: number },
   data: Record<string, unknown>,
   parentId?: string | null,
+  size?: { width: number; height: number },
 ): Promise<SnapshotNode> {
   await assertCan(await getPrincipal(), boardId, "node:edit");
   const clean = parseNodeData(type, data);
   // Default tile sizes so resizable nodes have an initial box (text auto-sizes).
   const dims =
+    size && Number.isFinite(size.width) && Number.isFinite(size.height) ? { width: size.width, height: size.height } :
     type === "swatch" ? { width: 120, height: 120 } : type === "image" ? { width: 220, height: 160 } : {};
   const node = await prisma.node.create({
     data: {

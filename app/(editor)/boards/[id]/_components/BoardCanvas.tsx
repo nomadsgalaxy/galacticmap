@@ -40,6 +40,7 @@ import type { GraphChange as GraphChangeFrame } from "../../../../lib/board-serv
 import { AnimatedEdge } from "./edges/AnimatedEdge";
 import { TreeEdge } from "./edges/TreeEdge";
 import { toRFEdge } from "./edges/rfMap";
+import { EmptyBoard } from "./EmptyBoard";
 import { Inspector } from "./Inspector";
 import { TagPanel } from "./TagPanel";
 import { CommandPalette, type PaletteGroup } from "./CommandPalette";
@@ -53,7 +54,9 @@ import {
   savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
   addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
 } from "@/app/lib/board-client";
+import { sizeOf } from "@/app/lib/board-layout";
 import { graphChanges } from "@/app/lib/graph-changes";
+import { imageCardSize, packImages, spotNear } from "@/app/lib/place-cards";
 import type { SnapshotNode, SnapshotEdge } from "@/app/lib/types";
 
 // A live public suggestion overlaid as ghosts: one anonymous author's working sub-graph (inert; never
@@ -136,6 +139,20 @@ async function optimizeImage(file: File): Promise<File> {
     return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
   } catch {
     return file;
+  }
+}
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+type PlacedImage = { file: File; pos: { x: number; y: number }; size: { width: number; height: number } };
+const imageNames = (files: File[]) => (files.length === 1 ? files[0].name || "that image" : `${files.length} files`);
+async function readImageSize(file: File) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const size = imageCardSize(bmp.width, bmp.height);
+    bmp.close();
+    return size;
+  } catch {
+    return imageCardSize(); // unreadable: the upload will say so
   }
 }
 
@@ -341,9 +358,10 @@ type Props = {
   initialEdges: SnapshotEdge[];
   initialGroups: GroupDTO[];
   initialSuggestions: SuggestionDTO[];
+  published?: boolean;
 };
 
-function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, initialNodes, initialEdges, initialGroups, initialSuggestions }: Props) {
+function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, initialNodes, initialEdges, initialGroups, initialSuggestions, published = false }: Props) {
   const init = useCanvasStore((s) => s.init);
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
@@ -353,7 +371,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const addEdgeToStore = useCanvasStore((s) => s.addEdge);
   const jumpStyle = useCanvasStore((s) => s.jumpStyle);
   const setJumpStyle = useCanvasStore((s) => s.setJumpStyle);
-  const { screenToFlowPosition, setCenter, fitView, getNodes } = useReactFlow();
+  const { screenToFlowPosition, setCenter, getZoom, fitView, getNodes } = useReactFlow();
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   // Where a context-menu / popover-driven node should be created (flow coords); null = board center.
@@ -365,6 +383,8 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const applyingRemote = useRef(false);
   const cursorThrottle = useRef(0);
   const [save, setSave] = useState<SaveStatus>("idle");
+  const [imageNotice, setImageNotice] = useState<{ text: string; retry?: PlacedImage[] } | null>(null);
+  const loaded = useCanvasStore((s) => s.initialized && s.boardId === boardId);
   const [menu, setMenu] = useState<Menu>(null);
   // Compact icon-rail: which single dropdown/popover is open (Add / More / Search / Tag-filter).
   const [railMenu, setRailMenu] = useState<ToolbarMenuKey>(null);
@@ -1295,6 +1315,21 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     [screenToFlowPosition],
   );
 
+  // A free spot near the middle of the screen, scrolled into view if the middle was taken.
+  const showSpot = useCallback(
+    (w: number, h: number) => {
+      const center = centerPos();
+      const taken = useCanvasStore.getState().nodes.map((n) => ({ ...n.position, ...nodeSize(n) }));
+      const spot = spotNear(center, w, h, taken);
+      if (Math.abs(spot.x + w / 2 - center.x) > 1 || Math.abs(spot.y + h / 2 - center.y) > 1) {
+        void setCenter(spot.x + w / 2, spot.y + h / 2, { zoom: getZoom(), duration: 300 });
+      }
+      return spot;
+    },
+    [centerPos, setCenter, getZoom],
+  );
+  const showSpotFor = useCallback((type: string) => { const { w, h } = sizeOf(type); return showSpot(w, h); }, [showSpot]);
+
   const addTile = useCallback(
     async (
       type: SpawnKind,
@@ -1304,7 +1339,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     ) => {
       useCanvasStore.getState().pushHistory();
       const payload = data ?? { ...(SPAWN_DATA[type] ?? { text: "" }) };
-      const created = await runSaving(createNode(boardId, type, pos ?? centerPos(), payload, parentId));
+      const created = await runSaving(createNode(boardId, type, pos ?? showSpotFor(type), payload, parentId));
       if (created) {
         addNode(toRFNode(created));
         // A blank text box opens in edit mode; tiles created WITH content (paste, AI) don't.
@@ -1313,21 +1348,60 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         }
       }
     },
-    [boardId, centerPos, addNode, runSaving],
+    [boardId, showSpotFor, addNode, runSaving],
   );
 
-  const addImageFile = useCallback(
-    async (file: File, pos: { x: number; y: number }) => {
-      if (!file.type.startsWith("image/")) return;
-      const alt = file.name; // keep the original name for alt text even if we re-encode to .webp
-      const upload = await optimizeImage(file);
-      const assetId = await runSaving(uploadAsset(boardId, upload));
-      if (!assetId) return;
-      useCanvasStore.getState().pushHistory();
-      const created = await runSaving(createNode(boardId, "image", pos, { assetId, alt }));
-      if (created) addNode(toRFNode(created));
+  // Upload pictures and put each on its spot. Whatever fails stays in the notice, so it can be tried again.
+  const placeImages = useCallback(
+    async (items: PlacedImage[]) => {
+      const failed: PlacedImage[] = [];
+      let why = "";
+      let added = 0;
+      markSaving();
+      setImageNotice({ text: items.length === 1 ? "Adding your image…" : `Adding ${items.length} images…` });
+      for (const it of items) {
+        try {
+          const assetId = await uploadAsset(boardId, await optimizeImage(it.file));
+          // alt keeps the original name even when the picture is re-encoded to .webp
+          const created = await createNode(boardId, "image", it.pos, { assetId, alt: it.file.name.slice(0, 500) }, null, it.size).catch(() => {
+            throw new Error("It didn't save. Check your connection.");
+          });
+          if (!added++) useCanvasStore.getState().pushHistory(); // one undo takes the whole batch back
+          addNode(toRFNode(created));
+        } catch (e) {
+          failed.push(it);
+          why = (e as Error).message;
+        }
+      }
+      if (added) {
+        markSaved();
+        broadcastLive({ type: "refresh" });
+      } else setSave(unsaved.current ? "error" : "idle");
+      setImageNotice(failed.length ? { text: `Couldn't add ${imageNames(failed.map((f) => f.file))}. ${why}`, retry: failed } : null);
     },
-    [boardId, addNode, runSaving],
+    [boardId, addNode, markSaving, markSaved, broadcastLive],
+  );
+
+  // `at` is where they were dropped. Without it, the batch goes in the middle of the screen or beside what's there.
+  const addImages = useCallback(
+    async (files: File[], at?: { x: number; y: number }) => {
+      const images = files.filter((f) => IMAGE_TYPES.includes(f.type));
+      if (images.length === 0) {
+        if (files.length) setImageNotice({ text: `Couldn't add ${imageNames(files)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+        return;
+      }
+      const sizes = await Promise.all(images.map(readImageSize));
+      const block = packImages(sizes);
+      const origin = at ?? showSpot(block.w, block.h);
+      await placeImages(images.map((file, i) => ({
+        file, size: sizes[i], pos: { x: origin.x + block.spots[i].x, y: origin.y + block.spots[i].y },
+      })));
+      const skipped = files.filter((f) => !images.includes(f));
+      if (skipped.length) {
+        setImageNotice((n) => n ?? { text: `Skipped ${imageNames(skipped)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+      }
+    },
+    [placeImages, showSpot],
   );
 
   const addLink = useCallback(
@@ -1363,31 +1437,28 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   );
 
   // Consume the pending creation position (set by a right-click / context handler), else board center.
-  const consumePos = useCallback(() => { const p = pendingPos.current; pendingPos.current = null; return p ?? centerPos(); }, [centerPos]);
+  const consumePos = useCallback(() => { const p = pendingPos.current; pendingPos.current = null; return p ?? showSpotFor("link"); }, [showSpotFor]);
   // Open the (hidden) image file picker; an optional pos drops the image where the user right-clicked.
   const openImagePicker = useCallback((pos?: { x: number; y: number }) => { pendingPos.current = pos ?? null; fileInput.current?.click(); }, []);
 
   const onPickImage = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+      const files = Array.from(e.target.files ?? []);
       e.target.value = "";
-      if (file) await addImageFile(file, consumePos());
+      const at = pendingPos.current ?? undefined;
+      pendingPos.current = null;
+      await addImages(files, at);
     },
-    [addImageFile, consumePos],
+    [addImages],
   );
 
   const onDrop = useCallback(
     async (e: React.DragEvent) => {
       if (!canEdit) return;
       e.preventDefault();
-      const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
-      let i = 0;
-      for (const f of files) {
-        await addImageFile(f, screenToFlowPosition({ x: e.clientX + i * 24, y: e.clientY + i * 24 }));
-        i++;
-      }
+      await addImages(Array.from(e.dataTransfer.files), screenToFlowPosition({ x: e.clientX, y: e.clientY }));
     },
-    [canEdit, screenToFlowPosition, addImageFile],
+    [canEdit, screenToFlowPosition, addImages],
   );
 
   const duplicateNodes = useCallback(
@@ -1468,18 +1539,15 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       }
       if (files.length) {
         e.preventDefault();
-        const base = centerPos();
-        files.forEach((f, i) => {
-          const pos = { x: base.x + i * 24, y: base.y + i * 24 };
-          if (f.type.startsWith("image/")) void addImageFile(f, pos);
-          else void addTextNodeAt(`📎 ${f.name}`, pos); // only images are hosted; drop a note
-        });
+        const pictures = files.filter((f) => f.type.startsWith("image/"));
+        if (pictures.length) void addImages(pictures);
+        for (const f of files) if (!pictures.includes(f)) void addTextNodeAt(`📎 ${f.name}`, showSpotFor("text")); // only images are hosted; drop a note
         return;
       }
       const text = dt.getData("text/plain")?.trim();
       if (!text) return;
       e.preventDefault();
-      const pos = centerPos();
+      const pos = showSpotFor("link");
       if (/^https?:\/\/\S+$/i.test(text)) void addLink(text, pos);
       else if (/^#[0-9a-fA-F]{6}$/.test(text)) void addSwatchAt(text.toLowerCase(), pos);
       else void addTextNodeAt(text, pos);
@@ -1549,7 +1617,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", disarm);
     };
-  }, [canEdit, addImageFile, centerPos, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, retryFailedSaves]);
+  }, [canEdit, addImages, showSpotFor, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, retryFailedSaves]);
 
   // ── Search ──
   const matches = useMemo(() => {
@@ -1910,6 +1978,8 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     return groups;
   }, [canEdit, aiEnabled, nodes, paletteOpen, selectedNode, selectedIds, focusedId, addTile, openImagePicker, openLinkPopover, openAi, runExpandNode, runSummarize, doUndo, doRedo, focusBranch, fitView, getNodes, title, jumpToNode, saveVersionNow, router, boardId, openTagPopover, groupSelection, selectTag, tagCounts, k]);
 
+  // Suggestions only come in on a published board, so there's nothing to moderate before that.
+  const moderating = canEdit && HOSTED && (published || suggestions.length > 0);
   const menuNode = menu?.nodeId ? displayNodes.find((n) => n.id === menu.nodeId) : null;
   const menuTree = menuNode ? treeOf(menuNode) : null;
 
@@ -2195,12 +2265,19 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           </ToolbarMenu>
         </RailGroup>
 
-        <button onClick={() => setPaletteOpen(true)} aria-label={`Command palette (${k("K")})`} className="pointer-events-auto flex items-center gap-1 rounded-control border border-outline-variant bg-surface-container/95 px-2 py-1.5 text-xs text-on-surface-variant shadow-elev-1 backdrop-blur transition hover:text-on-surface active:scale-[.97]" title={`Command palette (${k("K")})`}>
-          {isMac ? <><CommandIcon size={14} /> K</> : k("K")}
-        </button>
+        {canEdit && (
+          <button onClick={() => setPaletteOpen(true)} aria-label={`Command palette (${k("K")})`} className="pointer-events-auto flex items-center gap-1 rounded-control border border-outline-variant bg-surface-container/95 px-2 py-1.5 text-xs text-on-surface-variant shadow-elev-1 backdrop-blur transition hover:text-on-surface active:scale-[.97]" title={`Command palette (${k("K")})`}>
+            {isMac ? <><CommandIcon size={14} /> K</> : k("K")}
+          </button>
+        )}
 
         {/* RIGHT: moderate/stream · suggestions · collab · focused · view-only */}
-        {canEdit && HOSTED && (
+        {canEdit && HOSTED && !moderating && (
+          <Link href={`/boards/${boardId}/share`} className="pointer-events-auto ml-auto flex items-center gap-1.5 rounded-control border border-outline-variant bg-surface-container/95 px-3 py-1.5 text-sm font-medium text-on-surface shadow-elev-1 backdrop-blur transition hover:border-outline active:scale-[.97]">
+            <Share2 size={15} /> Share
+          </Link>
+        )}
+        {moderating && (
           <div className="pointer-events-auto ml-auto flex items-center gap-0.5 rounded-control border border-outline-variant bg-surface-container/95 p-0.5 shadow-elev-1 backdrop-blur" title="Moderation: review pending suggestions. Stream: clean board for broadcast (only approved show).">
             <button
               onClick={() => setStreamView(false)}
@@ -2216,7 +2293,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
             </button>
           </div>
         )}
-        {canEdit && HOSTED && !streamView && (
+        {moderating && !streamView && (
           <button
             onClick={() => setReviewOpen((o) => !o)}
             className={`pointer-events-auto relative flex items-center gap-1 rounded-control border px-2.5 py-1.5 text-sm shadow-elev-1 backdrop-blur transition active:scale-[.97] ${reviewOpen || pendingCount > 0 ? "border-tertiary/50 bg-tertiary-container/90 text-on-tertiary-container" : "border-outline-variant bg-surface-container/95 text-on-surface-variant hover:text-on-surface"} ${canEdit ? "" : "ml-auto"}`}
@@ -2253,6 +2330,22 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           <div className="pointer-events-auto ml-auto rounded-control border border-tertiary/40 bg-tertiary-container/90 px-2 py-1 text-xs font-medium text-on-tertiary-container shadow-elev-1 backdrop-blur">View only</div>
         )}
       </div>
+
+      {canEdit && loaded && nodes.length === 0 && !imageNotice && !linkOpen && (
+        <EmptyBoard onImages={() => openImagePicker()} onText={() => void addTile("text")} onLink={() => openLinkPopover()} />
+      )}
+      {imageNotice && (
+        <div
+          role={imageNotice.retry ? "alert" : "status"}
+          className="absolute inset-x-3 bottom-8 z-30 mx-auto flex max-w-lg items-center gap-3 rounded-panel border border-outline-variant bg-surface-container p-3 text-sm text-on-surface shadow-elev-3"
+        >
+          <p className="min-w-0 flex-1 break-words">{imageNotice.text}</p>
+          {imageNotice.retry && (
+            <button onClick={() => void placeImages(imageNotice.retry!)} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">Try again</button>
+          )}
+          <button onClick={() => setImageNotice(null)} className="rounded-control px-2 py-1 text-on-surface-variant hover:underline">Dismiss</button>
+        </div>
+      )}
 
       {menu && canEdit && (
         <ul role="menu" className="gb-pop-in absolute z-20 min-w-44 overflow-hidden rounded-panel border border-outline-variant bg-surface-container py-1 text-sm text-on-surface shadow-elev-3" style={{ left: menu.x, top: menu.y }} onMouseLeave={() => setMenu(null)}>
@@ -2431,7 +2524,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
       {trackerOpen && <TrackerHud onClose={toggleTracker} boardId={boardId} />}
 
-      {canEdit && <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={onPickImage} />}
+      {canEdit && <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={onPickImage} />}
     </div>
     </VariablesProvider>
   );

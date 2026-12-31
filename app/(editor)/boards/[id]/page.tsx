@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { getBoardGraph, getBoardGroups, getBoardMeta } from "@/app/lib/boards";
-import { getPrincipal } from "@/app/lib/session";
+import { getBoardGraph, getBoardGroups, getBoardMeta, getShareStatus } from "@/app/lib/boards";
+import { getPrincipal, requireUserId } from "@/app/lib/session";
 import { authorize } from "@/app/lib/authz";
 import { isAIEnabled } from "@/app/lib/ai";
 import { listSuggestions } from "@/app/lib/share-actions";
@@ -23,14 +23,17 @@ export default function BoardPage({ params }: { params: Promise<{ id: string }> 
 async function BoardLoader({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   // RBAC: deny -> notFound() (404, never confirm a board exists to a non-member).
+  // Someone signed out is asked to sign in, whether or not the board exists, and comes back here after.
+  await requireUserId(`/boards/${id}`);
   const access = await authorize(await getPrincipal(), id, "board:view");
   if (!access.ok) notFound();
 
-  const [meta, graph, groups, session] = await Promise.all([
+  const [meta, graph, groups, session, share] = await Promise.all([
     getBoardMeta(id),
     getBoardGraph(id),
     getBoardGroups(id),
     auth(),
+    getShareStatus(id),
   ]);
   if (!meta || !graph) notFound();
 
@@ -59,6 +62,7 @@ async function BoardLoader({ params }: { params: Promise<{ id: string }> }) {
       initialEdges={graph.edges}
       initialGroups={groups}
       initialSuggestions={initialSuggestions}
+      published={!!share?.isPublished}
     />
   );
 }

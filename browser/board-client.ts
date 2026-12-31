@@ -22,8 +22,8 @@ const find = <T extends { id: string }>(items: T[], id: string, what: string): T
 const normTags = (tags: unknown[]) => [...new Set(tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 50);
 
 // ── Cards ──
-export const createNode: typeof Hosted.createNode = async (boardId, type, position, data, parentId) => {
-  const dims = type === "swatch" ? [120, 120] : type === "image" ? [220, 160] : [null, null];
+export const createNode: typeof Hosted.createNode = async (boardId, type, position, data, parentId, size) => {
+  const dims = size ? [size.width, size.height] : type === "swatch" ? [120, 120] : type === "image" ? [220, 160] : [null, null];
   const node: SnapshotNode = {
     id: crypto.randomUUID(), type, parentId: parentId ?? null, layout: "manual", collapsed: false, order: 0,
     x: position.x, y: position.y, width: dims[0], height: dims[1], zIndex: 0, data: parseNodeData(type, data),
@@ -222,7 +222,7 @@ export function hideAssets() {
 }
 export const assetUrl = (assetId: string): string | undefined => urls.get(assetId);
 
-export async function uploadAsset(boardId: string, file: File): Promise<string | null> {
+export async function uploadAsset(boardId: string, file: File): Promise<string> {
   const asset = { id: crypto.randomUUID(), boardId, blob: await toImageBlob(file) };
   await addAsset(asset);
   showAsset(asset);

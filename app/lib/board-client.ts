@@ -43,13 +43,18 @@ export async function savePositions(boardId: string, positions: NodePosition[]):
   if (!res.ok) throw new Error("Could not save positions");
 }
 
-/** Store an image and return its asset id, or null when it was refused. */
-export async function uploadAsset(boardId: string, file: File): Promise<string | null> {
+/** Store an image and return its asset id. Throws with a reason a person can read. */
+export async function uploadAsset(boardId: string, file: File): Promise<string> {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("boardId", boardId);
-  const res = await fetch("/api/assets", { method: "POST", body: fd });
-  if (!res.ok) return null;
+  const res = await fetch("/api/assets", { method: "POST", body: fd }).catch(() => {
+    throw new Error("The upload didn't go through. Check your connection.");
+  });
+  if (res.status === 401) throw new Error("You've been signed out. Sign in again in another tab first.");
+  if (res.status === 413) throw new Error("Images can be up to 10 MB.");
+  if (res.status === 415) throw new Error("Only PNG, JPEG, GIF and WebP images are supported.");
+  if (!res.ok) throw new Error("The server didn't accept it.");
   return ((await res.json()) as { id: string }).id;
 }
 
