@@ -3,7 +3,7 @@
 import type * as Hosted from "@/app/(editor)/boards/[id]/actions";
 import type { GroupDTO as Group } from "@/app/lib/tag-actions";
 import type { SnapshotEdge, SnapshotNode } from "@/app/lib/types";
-import { resolveParents } from "@/app/lib/graph-changes";
+import { resolveParents, withCells } from "@/app/lib/graph-changes";
 import { parseNodeData } from "@/app/lib/types";
 import { toImageBlob, type LocalAsset } from "./board-file";
 import { addAsset, updateBoard } from "./db";
@@ -36,6 +36,14 @@ export const updateNodeData: typeof Hosted.updateNodeData = async (boardId, node
   await updateBoard(boardId, (b) => {
     const node = find(b.nodes, nodeId, "Node");
     node.data = parseNodeData(node.type, { ...node.data, ...data });
+  });
+  return ok;
+};
+
+export const updateCells: typeof Hosted.updateCells = async (boardId, nodeId, changes) => {
+  await updateBoard(boardId, (b) => {
+    const node = find(b.nodes, nodeId, "Node");
+    node.data = parseNodeData(node.type, withCells(node.data, changes));
   });
   return ok;
 };

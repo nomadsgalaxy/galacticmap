@@ -2,7 +2,7 @@
 
 import { updateTag } from "next/cache";
 import { Prisma } from "@prisma/client";
-import { resolveParents } from "@/app/lib/graph-changes";
+import { resolveParents, withCells } from "@/app/lib/graph-changes";
 import { prisma } from "@/app/lib/db";
 import { getPrincipal } from "@/app/lib/session";
 import { assertCan } from "@/app/lib/authz";
@@ -117,6 +117,23 @@ export async function reconnectEdge(
   await prisma.edge.update({
     where: { id: edgeId },
     data: { sourceId: conn.source, targetId: conn.target, data: data as Prisma.InputJsonValue },
+  });
+  updateTag(tags.board(boardId));
+  return { ok: true };
+}
+
+// Spreadsheet edits send only the cells that changed (null clears one), so two people in one sheet keep each other's.
+export async function updateCells(
+  boardId: string,
+  nodeId: string,
+  changes: Record<string, string | null>,
+): Promise<{ ok: true }> {
+  await assertCan(await getPrincipal(), boardId, "node:edit");
+  await prisma.$transaction(async (tx) => {
+    const node = await tx.node.findFirst({ where: { id: nodeId, boardId, type: "spreadsheet" }, select: { data: true } });
+    if (!node) throw new Error("Node not found");
+    const clean = parseNodeData("spreadsheet", withCells((node.data as Record<string, unknown>) ?? {}, changes));
+    await tx.node.update({ where: { id: nodeId }, data: { data: clean as Prisma.InputJsonValue } });
   });
   updateTag(tags.board(boardId));
   return { ok: true };

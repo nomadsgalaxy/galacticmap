@@ -24,6 +24,7 @@ const announced = <A extends unknown[], R>(save: (...args: A) => Promise<R>) => 
     throw e;
   });
 export const updateNodeData = announced(actions.updateNodeData);
+export const updateCells = announced(actions.updateCells);
 export const updateEdgeStyle = announced(actions.updateEdgeStyle);
 export const updateEdgeLabel = announced(actions.updateEdgeLabel);
 export const swapEdgeEnds = announced(actions.swapEdgeEnds);

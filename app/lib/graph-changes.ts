@@ -37,3 +37,17 @@ export function resolveParents(
   }
   return new Map(incoming.map((n) => [n.id, parentOf.get(n.id) ?? null]));
 }
+
+type Cells = Record<string, string>;
+
+/** The cells that differ between two versions of a sheet. A cleared cell is null. */
+export function cellChanges(before: Cells, after: Cells): Record<string, string | null> {
+  const refs = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return Object.fromEntries([...refs].filter((r) => before[r] !== after[r]).map((r) => [r, after[r] ?? null]));
+}
+
+/** A sheet's stored data with those changes made to its cells. */
+export function withCells(data: Record<string, unknown>, changes: Record<string, string | null>): Record<string, unknown> {
+  const cells = Object.entries({ ...(data.cells as Cells | undefined), ...changes }).filter(([, v]) => v !== null);
+  return { ...data, cells: Object.fromEntries(cells) };
+}

@@ -6,7 +6,8 @@ import { type NodeProps } from "@xyflow/react";
 import { NodeHandles } from "./NodeHandles";
 import { RotateHandle } from "./RotateHandle";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "@/app/lib/board-client";
+import { updateCells, updateNodeData } from "@/app/lib/board-client";
+import { cellChanges } from "@/app/lib/graph-changes";
 import { evaluateCellDisplay, refName, colName, parseRef, SHEET_MAX_ROWS as MAX_ROWS, SHEET_MAX_COLS as MAX_COLS, type CellGetter } from "./sheetFormula";
 import { stripVarTokens, scanText, cellOutput, cellForEval, aggregate, formatVar } from "../../../../../lib/variables";
 import { useVariables } from "../VariablesContext";
@@ -136,11 +137,17 @@ export const SpreadsheetNode = memo(function SpreadsheetNode({ id, data, selecte
 
   const persist = useCallback(
     (patch: Record<string, unknown>) => {
+      useCanvasStore.getState().pushHistory();
       setData(id, patch);
       void updateNodeData(boardId, id, patch);
     },
     [boardId, id, setData],
   );
+  const persistCells = (next: Record<string, string>) => {
+    useCanvasStore.getState().pushHistory();
+    setData(id, { cells: next });
+    void updateCells(boardId, id, cellChanges(cells, next));
+  };
 
   const commit = (ref: string) => {
     setEditing(null);
@@ -149,7 +156,7 @@ export const SpreadsheetNode = memo(function SpreadsheetNode({ id, data, selecte
     const next = { ...cells };
     if (draft.trim() === "") delete next[ref];
     else next[ref] = draft;
-    persist({ cells: next });
+    persistCells(next);
   };
 
   // Double-click, Enter or F2 edits what's there; typing a character replaces it, like Excel.
@@ -158,7 +165,10 @@ export const SpreadsheetNode = memo(function SpreadsheetNode({ id, data, selecte
     const raw = typed ?? cells[ref] ?? "";
     setDraft(raw);
     setCaret(raw.length);
-    requestAnimationFrame(() => inputRef.current?.setSelectionRange(raw.length, raw.length));
+    requestAnimationFrame(() => {
+      const el = inputRef.current; // someone typing fast is already past `raw` by now
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
     setPick(0);
     setDismissed(false);
     placeUnder(cell);
@@ -188,7 +198,7 @@ export const SpreadsheetNode = memo(function SpreadsheetNode({ id, data, selecte
       if (cells[ref] == null) return;
       const next = { ...cells };
       delete next[ref];
-      persist({ cells: next });
+      persistCells(next);
     } else beginEdit(ref, e.currentTarget.parentElement, typed ? e.key : undefined);
   };
 
@@ -216,7 +226,7 @@ export const SpreadsheetNode = memo(function SpreadsheetNode({ id, data, selecte
     },
     onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
-      if (fill && (fill.r0 !== fill.r1 || fill.c0 !== fill.c1)) persist({ cells: fillCells(cells, src, fill) });
+      if (fill && (fill.r0 !== fill.r1 || fill.c0 !== fill.c1)) persistCells(fillCells(cells, src, fill));
       setFill(null);
     },
   });
