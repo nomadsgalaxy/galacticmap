@@ -4,8 +4,9 @@ import { LayoutGrid } from "lucide-react";
 import { signOut } from "@/auth";
 import { requireUserId } from "@/app/lib/session";
 import { listBoardsForUser } from "@/app/lib/boards";
-import { createBoard, deleteBoard } from "@/app/lib/board-actions";
+import { createBoard } from "@/app/lib/board-actions";
 import { isInstanceAdmin } from "@/app/lib/admin";
+import { DeleteBoardButton } from "@/app/_components/DeleteBoardButton";
 import { ImportBoardButton } from "@/app/_components/ImportBoardButton";
 
 export default function DashboardPage() {
@@ -112,7 +113,7 @@ async function Dashboard() {
                     Updated {new Date(b.updatedAt).toLocaleDateString()}
                   </p>
                 </Link>
-                <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                <div className="absolute right-2 top-2 flex gap-1 rounded bg-surface-container opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
                   {(role === "OWNER" || role === "TEAM") && (
                     <a
                       href={`/api/boards/${b.id}/export`}
@@ -122,16 +123,7 @@ async function Dashboard() {
                       Export
                     </a>
                   )}
-                  {role === "OWNER" && (
-                    <form action={deleteBoard.bind(null, b.id)}>
-                      <button
-                        className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-error-container hover:text-on-error-container"
-                        title="Delete board"
-                      >
-                        Delete
-                      </button>
-                    </form>
-                  )}
+                  {role === "OWNER" && <DeleteBoardButton id={b.id} title={b.title} />}
                 </div>
               </li>
             );
