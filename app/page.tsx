@@ -5,7 +5,7 @@ import { signOut } from "@/auth";
 import { requireUserId } from "@/app/lib/session";
 import { listBoardsForUser } from "@/app/lib/boards";
 import { createBoard } from "@/app/lib/board-actions";
-import { isInstanceAdmin } from "@/app/lib/admin";
+import { countOpenFeedback, isInstanceAdmin } from "@/app/lib/admin";
 import { DeleteBoardButton } from "@/app/_components/DeleteBoardButton";
 import { ImportBoardButton } from "@/app/_components/ImportBoardButton";
 
@@ -23,6 +23,8 @@ async function Dashboard() {
   const userId = await requireUserId(); // redirects to /login if not signed in
   const [boards, admin] = await Promise.all([listBoardsForUser(userId), isInstanceAdmin(userId)]);
 
+  const openFeedback = admin ? await countOpenFeedback() : 0;
+
   return (
     <>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-y-2">
@@ -33,7 +35,7 @@ async function Dashboard() {
               href="/admin"
               className="rounded-control border border-primary/40 bg-primary-container px-3 py-1.5 text-sm font-medium text-on-primary-container transition hover:opacity-90 active:scale-[.98]"
             >
-              Admin
+              Admin{openFeedback > 0 && ` · ${openFeedback} feedback`}
             </Link>
           )}
           <Link

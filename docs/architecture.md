@@ -69,6 +69,7 @@ routing, caching or Server Actions (see `AGENTS.md`).
 | `graph-changes.ts` | What an undo changed, so its save leaves everyone else's work alone. Pure, tested in `scripts/test-graph-changes.mjs` |
 | `cache-tags.ts` | Cache tag names, shared by readers and mutators |
 | `admin.ts`, `admin-actions.ts` | Instance-admin reads and actions |
+| `feedback.ts`, `feedback-actions.ts` | The footer's feedback form: checks and saves what people send. It's read at `/admin` |
 | `storage/driver.ts` | Local disk storage for uploads (`data/uploads`). Swap point for S3/R2 |
 | `theme/` | Material 3 colour derivation and the theme manager |
 
@@ -106,6 +107,7 @@ It's separate because the main app's Server Actions, API routes and auth can't b
 Users and boards: `User`, `Board`, `BoardMembership`, `Invitation`. Board content: `Node`, `Edge`,
 `NodeGroup`, `Asset`, `BoardVersion`, `CrossBoardLink`. Publishing: `PublicShare`, `PublicShareNode`,
 `PublicShareEdge`. Suggestions: `Suggestion`, `SuggestionVote`, `SuggestionThrottle`. API: `ApiToken`.
+Feedback: `Feedback`.
 
 Local dev DB is `data/app.db`. Change the schema with `npm run db:migrate`; prod applies migrations on container
 start.

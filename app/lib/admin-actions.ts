@@ -21,6 +21,19 @@ export async function adminUnpublishShare(shareId: string): Promise<{ ok: true }
   return { ok: true };
 }
 
+export async function adminSetFeedbackDone(id: string, done: boolean): Promise<void> {
+  await requireInstanceAdmin();
+  await prisma.feedback.updateMany({ where: { id }, data: { doneAt: done ? new Date() : null } });
+  revalidatePath("/admin");
+}
+
+/** Only feedback already marked done can be deleted, so one stray click can't lose an unread report. */
+export async function adminDeleteFeedback(id: string): Promise<void> {
+  await requireInstanceAdmin();
+  await prisma.feedback.deleteMany({ where: { id, doneAt: { not: null } } });
+  revalidatePath("/admin");
+}
+
 export async function adminRevokeToken(tokenId: string): Promise<{ ok: true }> {
   await requireInstanceAdmin();
   await prisma.apiToken.deleteMany({ where: { id: tokenId } });

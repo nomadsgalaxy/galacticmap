@@ -33,8 +33,28 @@ model User {
   invitationsSent Invitation[]      @relation("InvitationInviter")
   apiTokens       ApiToken[]
   crossLinks      CrossBoardLink[]
+  feedback        Feedback[]
 
   @@map("users")
+}
+
+// ───────────────────────────── Feedback ─────────────────────────────
+// Sent from the footer dialog, read at /admin. Signed-out visitors can send it too, so userId is optional.
+model Feedback {
+  id        String    @id @default(cuid())
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String // "bug" | "idea" | "other"
+  message   String
+  email     String? // only what a signed-out sender typed; signed-in senders are reached through user
+  page      String? // path only, with link secrets removed
+  userAgent String?
+  doneAt    DateTime? // null = still open
+  createdAt DateTime  @default(now())
+
+  @@index([doneAt, createdAt])
+  @@index([userId])
+  @@map("feedback")
 }
 
 // ───────────────────────────── RBAC ─────────────────────────────

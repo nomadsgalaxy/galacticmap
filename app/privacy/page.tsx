@@ -14,7 +14,7 @@ export default function PrivacyPage() {
       </Link>
 
       <h1 className="mt-6 text-3xl font-bold tracking-tight text-on-background">Privacy Policy</h1>
-      <p className="mt-1 text-sm text-on-surface-variant">Last updated: June 19, 2026</p>
+      <p className="mt-1 text-sm text-on-surface-variant">Last updated: December 31, 2026</p>
 
       <div className="mt-8 space-y-6 text-sm leading-relaxed text-on-surface-variant [&_h2]:mt-8 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-on-surface [&_a]:text-primary [&_a]:hover:underline">
         <p>
@@ -38,6 +38,10 @@ export default function PrivacyPage() {
           <li>
             <strong>Your content.</strong> The boards, notes, images, and other things you create. We store
             them so we can show them back to you and to anyone you share a board with.
+          </li>
+          <li>
+            <strong>Feedback you send.</strong> Your message, the page you were on and your browser type, plus
+            your account if you&apos;re signed in, or an email address if you choose to leave one.
           </li>
           <li>
             <strong>Basic technical logs.</strong> Standard request logs (like IP address and browser type)
@@ -75,7 +79,8 @@ export default function PrivacyPage() {
         <h2>Keeping and deleting your data</h2>
         <p>
           Your data stays until you remove it. You can export any board to a file from the board menu. To
-          delete your account and everything in it, email us and we&apos;ll take care of it.
+          delete your account and everything in it, including feedback you sent while signed in, go to{" "}
+          <Link href="/settings/account">Account</Link>, or email us and we&apos;ll take care of it.
         </p>
 
         <h2>Changes</h2>
