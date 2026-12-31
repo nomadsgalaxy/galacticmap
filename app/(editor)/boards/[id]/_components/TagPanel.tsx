@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Tags, Group as GroupIcon, X, Crosshair, Trash2, Plus } from "lucide-react";
-import type { GroupDTO } from "@/app/lib/tag-actions";
+import type { GroupDTO } from "@/app/lib/board-client";
 
 type Props = {
   tags: { tag: string; count: number }[];

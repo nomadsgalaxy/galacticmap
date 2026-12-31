@@ -16,7 +16,7 @@ import { blockingRects, cornerDir, orthRoute, pathThroughPoints, routeAround, ty
 import { applyJumps, crossingsOf, samplePath } from "./lineJumps";
 import { useCanvasStore } from "../../_store/canvasStore";
 import { useEdgePaths } from "../../_store/edgePaths";
-import { updateEdgeStyle } from "../../actions";
+import { updateEdgeStyle } from "@/app/lib/board-client";
 
 // The "dynamic line": a fully customizable connector. All design lives in edge.data:
 //   color, width, lineStyle (flow|solid|dashed|dotted), routing (avoid|bezier|smoothstep|step|straight),

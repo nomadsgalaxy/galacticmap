@@ -6,7 +6,7 @@ import { type NodeProps } from "@xyflow/react";
 import { NodeHandles } from "./NodeHandles";
 import { RotateHandle } from "./RotateHandle";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { updateNodeData } from "@/app/lib/board-client";
 import { evaluateCellDisplay, refName, colName, parseRef, SHEET_MAX_ROWS as MAX_ROWS, SHEET_MAX_COLS as MAX_COLS, type CellGetter } from "./sheetFormula";
 import { stripVarTokens, scanText, cellOutput, cellForEval, aggregate, formatVar } from "../../../../../lib/variables";
 import { useVariables } from "../VariablesContext";

@@ -4,7 +4,7 @@ import { memo } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
 import { NodeHandles } from "./NodeHandles";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { updateNodeData } from "@/app/lib/board-client";
 import { RotateHandle } from "./RotateHandle";
 import { NodeVarLabel } from "./NodeVarLabel";
 
