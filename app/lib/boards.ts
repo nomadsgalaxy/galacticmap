@@ -168,6 +168,8 @@ export async function listInvitations(boardId: string) {
 
 /** Boards the user is a member of (per-user, dynamic — call inside <Suspense>). */
 /** The user's boards, last worked on first, each with a picture from it to recognise it by. */
+const plainText = (markdown = "") => markdown.replace(/<[^>]*>|[#*_`>|~]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+
 export async function listBoardsForUser(userId: string) {
   const boards = await prisma.board.findMany({
     where: { memberships: { some: { userId } } },
@@ -187,11 +189,18 @@ export async function listBoardsForUser(userId: string) {
     orderBy: { createdAt: "asc" },
     select: { boardId: true, data: true },
   });
+  // A board without pictures shows its first few notes instead.
+  const notes = await prisma.board.findMany({
+    where: { id: { in: boards.map((b) => b.id).filter((id) => !pictures.some((p) => p.boardId === id)) } },
+    select: { id: true, nodes: { where: { type: "text" }, orderBy: { createdAt: "asc" }, take: 3, select: { data: true } } },
+  });
+  const words = new Map(notes.map((b) => [b.id, b.nodes.map((n) => plainText((n.data as { text?: string } | null)?.text)).filter(Boolean)]));
   const cover = new Map(pictures.map((p) => [p.boardId, (p.data as { assetId?: string } | null)?.assetId]));
   return boards
     .map(({ nodes, edges, ...b }) => ({
       ...b,
       cover: cover.get(b.id),
+      words: words.get(b.id) ?? [],
       // Board.updatedAt only moves when the board itself is renamed, not when its cards change.
       updatedAt: new Date(Math.max(...[b, ...nodes, ...edges].map((x) => x.updatedAt.getTime()))),
     }))

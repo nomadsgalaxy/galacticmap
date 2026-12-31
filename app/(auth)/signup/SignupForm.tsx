@@ -13,7 +13,7 @@ export function SignupForm({ callbackUrl }: { callbackUrl?: string }) {
         <input
           name="name"
           type="text"
-          placeholder="Name (optional)"
+          placeholder="Name (optional)" aria-label="Name (optional)"
           autoComplete="name"
           className="rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
         />
@@ -21,7 +21,7 @@ export function SignupForm({ callbackUrl }: { callbackUrl?: string }) {
           name="email"
           type="email"
           required
-          placeholder="Email"
+          placeholder="Email" aria-label="Email"
           autoComplete="email"
           className="rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
         />
@@ -30,7 +30,7 @@ export function SignupForm({ callbackUrl }: { callbackUrl?: string }) {
           type="password"
           required
           minLength={8}
-          placeholder="Password (min 8 chars)"
+          placeholder="Password (min 8 chars)" aria-label="Password (min 8 chars)"
           autoComplete="new-password"
           className="rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
         />

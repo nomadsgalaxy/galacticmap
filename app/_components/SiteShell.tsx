@@ -2,7 +2,7 @@ import type { Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "../globals.css";
 import { ThemeProvider } from "./ThemeProvider";
-import { ThemeForge } from "./ThemeForge";
+import { ThemeButton, ThemeForge } from "./ThemeForge";
 import { ReportBug, type SendFeedback } from "./ReportBug";
 
 const geistSans = Geist({
@@ -73,6 +73,8 @@ export function SiteShell({
               >
                 NomadsGalaxy
               </a>
+              <span className="mx-1.5 text-outline-variant" aria-hidden="true">·</span>
+              <ThemeButton />
               <span className="mx-1.5 text-outline-variant" aria-hidden="true">·</span>
               <ReportBug send={sendFeedback} />
               {footerLinks}

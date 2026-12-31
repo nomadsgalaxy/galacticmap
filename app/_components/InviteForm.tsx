@@ -35,10 +35,11 @@ export function InviteForm({ boardId }: { boardId: string }) {
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="person@example.com"
+          placeholder="person@example.com" aria-label="Email to invite"
           className="flex-1 rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
         />
         <select
+          aria-label="Role"
           value={role}
           onChange={(e) => setRole(e.target.value)}
           className="rounded-control border border-outline-variant bg-surface px-2 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"

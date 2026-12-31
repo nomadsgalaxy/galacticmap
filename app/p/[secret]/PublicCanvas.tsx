@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { X, Plus, Type, Palette, Link2, Trash2, Check, Loader2, ThumbsUp, ThumbsDown, Users } from "lucide-react";
+import { FIT_BOARD, minZoomFor, rectOf, sizeOf } from "@/app/lib/board-layout";
 import type { ShareSnapshot } from "@/app/lib/public-db";
 import { TextNode } from "@/app/(editor)/boards/[id]/_components/nodes/TextNode";
 import { SwatchNode } from "@/app/(editor)/boards/[id]/_components/nodes/SwatchNode";
@@ -390,6 +391,9 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
       className: "gb-published",
       position: { x: n.x, y: n.y },
       data: n.data,
+      // The minimap needs a size before the card has been measured.
+      initialWidth: sizeOf(n.type, n.width, n.height, n.data).w,
+      initialHeight: sizeOf(n.type, n.width, n.height, n.data).h,
       zIndex: n.zIndex, // honor editor "bring to front / send to back" on the public board
       draggable: false,
       selectable: false,
@@ -490,6 +494,10 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
     [rf, proposed.nodes.length],
   );
 
+  const minZoom = useMemo(
+    () => minZoomFor(graph.nodes.map(rectOf), typeof window === "undefined" ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }),
+    [graph.nodes],
+  );
   const clearProposal = useCallback(() => setProposed({ nodes: [], edges: [] }), []);
   const count = proposed.nodes.length + proposed.edges.length;
 
@@ -509,12 +517,14 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        minZoom={minZoom}
         fitView
+        fitViewOptions={FIT_BOARD}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={16} color="var(--md-sys-color-outline-variant)" />
-        {!embed && <MiniMap pannable zoomable style={{ bottom: 76 }} />}
-        <Controls showInteractive={false} />
+        {!embed && <MiniMap pannable zoomable className="max-sm:hidden" />}
+        <Controls showInteractive={false} fitViewOptions={FIT_BOARD} />
       </ReactFlow>
 
       {!embed && (

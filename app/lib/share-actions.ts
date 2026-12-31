@@ -21,7 +21,7 @@ export async function publishShare(boardId: string): Promise<{ secret: string }>
     await prisma.publicShare.update({ where: { id: existing.id }, data: { isPublished: true } });
   } else {
     secret = randomBytes(24).toString("base64url");
-    await prisma.publicShare.create({ data: { boardId, secret, mode: "LIVE", isPublished: true } });
+    await prisma.publicShare.create({ data: { boardId, secret, mode: "LIVE", isPublished: true, suggestionsOpen: false } });
   }
   revalidateTag(tags.share(secret), { expire: 0 });
   updateTag(tags.boardMeta(boardId));

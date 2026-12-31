@@ -70,3 +70,14 @@ export function clusters<T>(items: T[], rect: (t: T) => Rect, gap = 120): T[][] 
   items.forEach((t, i) => { const k = find(i); groups.set(k, [...(groups.get(k) ?? []), t]); });
   return [...groups.values()];
 }
+
+/** How a board opens: everything in view, clear of the toolbar, and never blown up past its real size. */
+export const FIT_BOARD = { padding: { top: "72px", x: 0.06, bottom: "48px" }, maxZoom: 1 } as const;
+
+/** How far out you can zoom: about 60% of what fits the whole board on screen, so a small board can still zoom out a bit. */
+export function minZoomFor(cards: Rect[], screen: { w: number; h: number }): number {
+  const box = union(cards);
+  if (!box) return 0.4;
+  const fit = Math.min(screen.w / Math.max(1, box.w), screen.h / Math.max(1, box.h));
+  return Math.max(0.02, Math.min(0.5, Number((fit * 0.6).toFixed(3))));
+}

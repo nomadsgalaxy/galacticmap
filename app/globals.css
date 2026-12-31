@@ -191,14 +191,16 @@
   --ease-spring: var(--gb-ease-spring);
 }
 
-/* ── Global focus ring (WCAG 2.4.7). Visible only for keyboard nav. ── */
-:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
-  border-radius: inherit;
-}
-:focus:not(:focus-visible) {
-  outline: none;
+/* ── Global focus ring (WCAG 2.4.7). Visible only for keyboard nav. In the base layer, so a field that shows focus
+   its own way (outline-none plus a border) doesn't get two rings. ── */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
 }
 
 /* ── Mount/enter animations (panels, menus, nodes). Transform+opacity only. ── */

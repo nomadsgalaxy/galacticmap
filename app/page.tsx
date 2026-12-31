@@ -45,12 +45,6 @@ async function Dashboard() {
             Galaxy
           </Link>
           <Link
-            href="/settings/tokens"
-            className="rounded-control border border-outline-variant px-3 py-1.5 text-sm text-on-surface-variant transition hover:bg-surface-variant hover:text-on-surface active:scale-[.98]"
-          >
-            API tokens
-          </Link>
-          <Link
             href="/settings/account"
             className="rounded-control border border-outline-variant px-3 py-1.5 text-sm text-on-surface-variant transition hover:bg-surface-variant hover:text-on-surface active:scale-[.98]"
           >
@@ -73,7 +67,7 @@ async function Dashboard() {
         <form action={createBoard} className="flex flex-1 gap-2">
           <input
             name="title"
-            placeholder="New board title…"
+            placeholder="New board title…" aria-label="New board title"
             className="flex-1 rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
           />
           <button className="rounded-control bg-primary px-4 py-2 text-sm font-medium text-on-primary shadow-elev-1 transition hover:opacity-90 active:scale-[.98]">
@@ -108,15 +102,21 @@ async function Dashboard() {
                     // eslint-disable-next-line @next/next/no-img-element -- private upload, served with the session cookie
                     <img src={`/api/assets/${b.cover}`} alt="" loading="lazy" className="mb-3 h-28 w-full rounded-control object-cover" />
                   )}
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-on-secondary-container">
-                      {role}
+                  {!b.cover && b.words.length > 0 && (
+                    <div aria-hidden className="mb-3 flex h-28 flex-col justify-center gap-1.5 overflow-hidden rounded-control bg-surface-container-low px-3">
+                      {b.words.map((w, i) => (
+                        <span key={i} className="w-fit max-w-full truncate rounded border border-outline-variant bg-surface px-2 py-0.5 text-xs text-on-surface-variant">{w}</span>
+                      ))}
+                    </div>
+                  )}
+                  {role !== "OWNER" && (
+                    <span className="mb-1 inline-block rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-medium text-on-secondary-container">
+                      {role === "TEAM" ? "Shared with you" : "View only"}
                     </span>
-                    <span className="text-xs tabular-nums text-on-surface-variant">{b._count.nodes} {b._count.nodes === 1 ? "item" : "items"}</span>
-                  </div>
+                  )}
                   <h2 className="truncate font-medium text-on-surface">{b.title}</h2>
                   <p className="mt-1 text-xs text-on-surface-variant">
-                    Updated {new Date(b.updatedAt).toLocaleDateString()}
+                    {b._count.nodes} {b._count.nodes === 1 ? "card" : "cards"} · {new Date(b.updatedAt).toLocaleDateString()}
                   </p>
                 </Link>
                 <div className="absolute bottom-3 right-2 flex gap-1 rounded bg-surface-container opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
