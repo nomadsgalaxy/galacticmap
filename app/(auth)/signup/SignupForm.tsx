@@ -4,11 +4,12 @@ import { useActionState } from "react";
 import Link from "next/link";
 import { signupAction } from "../actions";
 
-export function SignupForm() {
+export function SignupForm({ callbackUrl }: { callbackUrl?: string }) {
   const [state, action, pending] = useActionState(signupAction, undefined);
   return (
     <>
       <form action={action} className="flex flex-col gap-3">
+        <input type="hidden" name="callbackUrl" value={callbackUrl ?? "/"} />
         <input
           name="name"
           type="text"
@@ -44,7 +45,7 @@ export function SignupForm() {
       </form>
       <p className="text-center text-sm text-on-surface-variant">
         Already have an account?{" "}
-        <Link href="/login" className="font-medium text-primary hover:underline">
+        <Link href={callbackUrl ? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}` : "/login"} className="font-medium text-primary hover:underline">
           Sign in
         </Link>
       </p>

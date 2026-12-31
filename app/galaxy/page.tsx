@@ -21,7 +21,7 @@ export default function GalaxyPage() {
 }
 
 async function Loader() {
-  await requireUserId(); // redirect to /login if anonymous
+  await requireUserId("/galaxy"); // redirect to /login if anonymous
   const { boards, links } = await listGalaxy(await getPrincipal());
   return <GalaxyCanvas boards={boards} links={links} />;
 }

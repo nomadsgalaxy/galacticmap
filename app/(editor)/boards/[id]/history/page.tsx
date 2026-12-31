@@ -18,7 +18,7 @@ export default function HistoryPage({ params }: { params: Promise<{ id: string }
 
 async function History({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const userId = await requireUserId();
+  const userId = await requireUserId(`/boards/${id}/history`);
   const role = await getUserRole(userId, id);
   if (role !== "OWNER" && role !== "TEAM") notFound();
 

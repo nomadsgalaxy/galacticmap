@@ -104,6 +104,10 @@ async function Dashboard() {
                 className="group relative rounded-panel border border-outline-variant bg-surface-container p-4 transition hover:-translate-y-0.5 hover:border-primary hover:shadow-elev-2"
               >
                 <Link href={`/boards/${b.id}`} className="block">
+                  {b.cover && (
+                    // eslint-disable-next-line @next/next/no-img-element -- private upload, served with the session cookie
+                    <img src={`/api/assets/${b.cover}`} alt="" loading="lazy" className="mb-3 h-28 w-full rounded-control object-cover" />
+                  )}
                   <div className="mb-2 flex items-center justify-between">
                     <span className="rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-on-secondary-container">
                       {role}
@@ -115,7 +119,7 @@ async function Dashboard() {
                     Updated {new Date(b.updatedAt).toLocaleDateString()}
                   </p>
                 </Link>
-                <div className="absolute right-2 top-2 flex gap-1 rounded bg-surface-container opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                <div className="absolute bottom-3 right-2 flex gap-1 rounded bg-surface-container opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
                   {(role === "OWNER" || role === "TEAM") && (
                     <a
                       href={`/api/boards/${b.id}/export`}

@@ -23,7 +23,7 @@ export default function MembersPage({ params }: { params: Promise<{ id: string }
 
 async function Members({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const userId = await requireUserId();
+  const userId = await requireUserId(`/boards/${id}/members`);
   const role = await getUserRole(userId, id);
   if (role !== "OWNER") notFound(); // only owners manage members
 
