@@ -14,7 +14,7 @@ export function CredentialsForm({ callbackUrl }: { callbackUrl: string }) {
         name="email"
         type="email"
         required
-        placeholder="Email"
+        placeholder="Email" aria-label="Email"
         autoComplete="email"
         className="rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
       />
@@ -22,7 +22,7 @@ export function CredentialsForm({ callbackUrl }: { callbackUrl: string }) {
         name="password"
         type="password"
         required
-        placeholder="Password"
+        placeholder="Password" aria-label="Password"
         autoComplete="current-password"
         className="rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
       />

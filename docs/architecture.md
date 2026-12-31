@@ -66,6 +66,7 @@ routing, caching or Server Actions (see `AGENTS.md`).
 | `ai.ts`, `ai-actions.ts` | Generate map, expand node, summarize. Hidden unless `ANTHROPIC_API_KEY` is set |
 | `live-bus.ts` | In-memory per-board event bus for the public SSE stream. Single instance only |
 | `ratelimit.ts`, `net.ts` | In-memory token bucket; real client IP behind `TRUSTED_PROXY_HOPS` |
+| `tidy.ts` | Tidy up: packs loose cards, keeps linked ones as arranged, brings lost ones back. Pure, tested in `scripts/test-tidy.mjs` |
 | `place-cards.ts` | Where new cards and batches of images land. Pure, tested in `scripts/test-place-cards.mjs` |
 | `graph-changes.ts` | What an undo changed, so its save leaves everyone else's work alone. Pure, tested in `scripts/test-graph-changes.mjs` |
 | `cache-tags.ts` | Cache tag names, shared by readers and mutators |

@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft, ArrowUp, ArrowRight, ArrowDown, Type, Palette, Image as ImageIcon, Link2, Table2, Undo2, Redo2, Check, Command as CommandIcon,
   Sparkles, Loader2, History, Tags, Group as GroupIcon, Spline, Trash2, MessageSquare, X, ShieldCheck, Tv, Sigma,
-  Plus, Search, Hash, MoreHorizontal, Share2, Users, Download,
+  Plus, Search, MoreHorizontal, Share2, Users, Download, LayoutGrid,
 } from "lucide-react";
 import {
   ReactFlow,
@@ -54,9 +54,10 @@ import {
   savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
   addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
 } from "@/app/lib/board-client";
-import { sizeOf } from "@/app/lib/board-layout";
+import { clusters, FIT_BOARD, minZoomFor, sizeOf, union } from "@/app/lib/board-layout";
 import { graphChanges } from "@/app/lib/graph-changes";
 import { imageCardSize, packImages, spotNear } from "@/app/lib/place-cards";
+import { tidy } from "@/app/lib/tidy";
 import type { SnapshotNode, SnapshotEdge } from "@/app/lib/types";
 
 // A live public suggestion overlaid as ghosts: one anonymous author's working sub-graph (inert; never
@@ -88,12 +89,30 @@ const edgeTypes = { animated: AnimatedEdge, tree: TreeEdge };
 const CLOUD_PAD = 28;
 // Stable inline-prop identities (hoisted so they don't churn React Flow on every render).
 const SNAP_GRID: [number, number] = [4, 4]; // gentle grid; alignment guides do the heavy lifting
+const LOST_SPAN = 30_000; // a board wider than this can't be read with everything on screen
 const ALIGN_THRESHOLD = 6; // flow-unit distance within which a dragged node snaps to a neighbor's edge/center
 const DEFAULT_EDGE_OPTIONS = { type: "animated", animated: false } as const;
 const PRO_OPTIONS = { hideAttribution: true } as const;
 
 type Tree = { parentId: string | null; collapsed: boolean; order: number; hasChildren?: boolean };
 const treeOf = (n: Node): Tree => ((n.data as { _tree?: Tree })?._tree ?? { parentId: null, collapsed: false, order: 0 });
+
+// What a card is called in the command palette and to a screen reader.
+const labelOf = (n: Node): string => {
+  const d = (n.data as Record<string, unknown>) ?? {};
+  if (n.type === "text") return (String(d.text ?? "").split("\n")[0] || "Empty text").slice(0, 60);
+  if (n.type === "swatch") return `Swatch ${String(d.hex ?? "")}`;
+  if (n.type === "link") return String(d.title ?? d.url ?? "Link").slice(0, 60);
+  if (n.type === "image") return String(d.alt ?? "Image");
+  return n.type ?? "Node";
+};
+
+// A menu opened near the edge moves back in, so its last items can be reached.
+const keepOnScreen = (el: HTMLElement | null) => {
+  if (!el) return;
+  el.style.left = `${Math.max(8, Math.min(el.offsetLeft, window.innerWidth - el.offsetWidth - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(el.offsetTop, window.innerHeight - el.offsetHeight - 8))}px`;
+};
 
 const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
@@ -350,7 +369,7 @@ const syncEdge = (e: Edge) => ({
 });
 
 type SaveStatus = "idle" | "saving" | "saved" | "error";
-type Menu = { x: number; y: number; flowX: number; flowY: number; nodeId: string | null } | null;
+type Menu = { x: number; y: number; flowX: number; flowY: number; nodeId: string | null; was?: string } | null;
 type Props = {
   boardId: string;
   title: string;
@@ -375,19 +394,22 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const addEdgeToStore = useCanvasStore((s) => s.addEdge);
   const jumpStyle = useCanvasStore((s) => s.jumpStyle);
   const setJumpStyle = useCanvasStore((s) => s.setJumpStyle);
-  const { screenToFlowPosition, setCenter, getZoom, fitView, getNodes } = useReactFlow();
+  const { screenToFlowPosition, setCenter, getZoom, fitView, getNodes, deleteElements: removeFromFlow } = useReactFlow();
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   // Where a context-menu / popover-driven node should be created (flow coords); null = board center.
   const pendingPos = useRef<{ x: number; y: number } | null>(null);
-  const { isMac, k } = useModKey();
+  const { k } = useModKey();
   const colorMode = useColorMode();
   const collabOn = HOSTED && collabEnabled() && canEdit;
   const { handle: collab, peers, connected: collabConnected } = useCollab(boardId, collabOn, { name: meName });
   const applyingRemote = useRef(false);
   const cursorThrottle = useRef(0);
   const [save, setSave] = useState<SaveStatus>("idle");
-  const [imageNotice, setImageNotice] = useState<{ text: string; retry?: PlacedImage[] } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; retry?: PlacedImage[]; action?: "undo" | "tidy" } | null>(null);
+  const setEditingNode = useCanvasStore((s) => s.setEditingNode);
+  const canUndo = useCanvasStore((s) => s.past.length > 0);
+  const canRedo = useCanvasStore((s) => s.future.length > 0);
   const loaded = useCanvasStore((s) => s.initialized && s.boardId === boardId);
   const [menu, setMenu] = useState<Menu>(null);
   // Compact icon-rail: which single dropdown/popover is open (Add / More / Search / Tag-filter).
@@ -736,6 +758,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       return {
         ...n,
         hidden: hidden.has(n.id),
+        ariaLabel: `${n.type}: ${labelOf(n)}`,
         data: { ...n.data, _tree: { ...t, hasChildren: (childrenOf.get(n.id)?.length ?? 0) > 0 } },
         // keep the original style identity when not ghosting so node memoization isn't defeated
         style: ghost ? { ...(n.style as object), opacity: 0.18 } : n.style,
@@ -749,8 +772,10 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         treeEdges.push({ id: `tree:${n.id}`, source: pid, target: n.id, type: "tree", selectable: false });
       }
     }
+    const nameOf = (id: string) => { const n = nodesById.get(id); return n ? labelOf(n) : "a card"; };
     const dEdges: Edge[] = [...edges, ...treeEdges].map((e) => ({
       ...e,
+      ariaLabel: `Connector from ${nameOf(e.source)} to ${nameOf(e.target)}`,
       hidden: hidden.has(e.source) || hidden.has(e.target),
       ...(focusSet && (!focusSet.has(e.source) || !focusSet.has(e.target))
         ? { style: { ...(e.style as object), opacity: 0.12 } }
@@ -941,34 +966,24 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const selectedNode = useMemo(() => nodes.find((n) => n.selected) ?? null, [nodes]);
   const selectedEdge = useMemo(() => edges.find((e) => e.selected) ?? null, [edges]);
 
-  // Dynamic zoom range: a big sprawling board should zoom out far enough to see everything; a
-  // small board shouldn't over-zoom into empty space. minZoom scales with the content bounding box.
-  const { minZoom, maxZoom } = useMemo(() => {
-    if (nodes.length === 0) return { minZoom: 0.4, maxZoom: 4 };
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const n of nodes) {
-      const { w, h } = nodeSize(n);
-      minX = Math.min(minX, n.position.x);
-      minY = Math.min(minY, n.position.y);
-      maxX = Math.max(maxX, n.position.x + w);
-      maxY = Math.max(maxY, n.position.y + h);
-    }
-    const cw = Math.max(1, maxX - minX);
-    const ch = Math.max(1, maxY - minY);
-    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-    const vh = typeof window !== "undefined" ? window.innerHeight : 900;
-    const fit = Math.min(vw / cw, vh / ch); // zoom that exactly frames the whole board
-    // allow zooming out to ~60% of "fit everything" (board + breathing room); never above 0.5 so
-    // even tiny boards can still zoom out a bit, and floored low so huge boards stay reachable.
-    const minZoom = Math.max(0.02, Math.min(0.5, Number((fit * 0.6).toFixed(3))));
-    return { minZoom, maxZoom: 4 };
-  }, [nodes]);
+  const minZoom = useMemo(
+    () => minZoomFor(nodes.map((n) => ({ ...n.position, ...nodeSize(n) })), typeof window === "undefined" ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }),
+    [nodes],
+  );
 
   // ── Debounced position/size/z-order persistence ──
   const dirty = useRef<Set<string>>(new Set());
   // Edges whose custom waypoints were translated during the current drag (both endpoints moved together);
   // persisted on drag stop so hand-placed bends ride along with a moved group / multi-selection.
   const shiftedEdges = useRef<Set<string>>(new Set());
+  const saveBends = useCallback(() => {
+    const { edges: es } = useCanvasStore.getState();
+    for (const id of shiftedEdges.current) {
+      const waypoints = (es.find((e) => e.id === id)?.data as { waypoints?: { x: number; y: number }[] } | undefined)?.waypoints;
+      if (waypoints) void updateEdgeStyle(boardId, id, { data: { waypoints } });
+    }
+    shiftedEdges.current = new Set();
+  }, [boardId]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bursting = useRef(false);
 
@@ -1363,10 +1378,11 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const placeImages = useCallback(
     async (items: PlacedImage[]) => {
       const failed: PlacedImage[] = [];
+      const ids: { id: string }[] = [];
       let why = "";
       let added = 0;
       markSaving();
-      setImageNotice({ text: items.length === 1 ? "Adding your image…" : `Adding ${items.length} images…` });
+      setNotice({ text: items.length === 1 ? "Adding your image…" : `Adding ${items.length} images…` });
       for (const it of items) {
         try {
           const assetId = await uploadAsset(boardId, await optimizeImage(it.file));
@@ -1376,18 +1392,20 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           });
           if (!added++) useCanvasStore.getState().pushHistory(); // one undo takes the whole batch back
           addNode(toRFNode(created));
+          ids.push({ id: created.id });
         } catch (e) {
           failed.push(it);
           why = (e as Error).message;
         }
       }
       if (added) {
+        if (added > 1) void fitView({ nodes: ids, duration: 400, ...FIT_BOARD, maxZoom: Math.min(1, getZoom()) }); // show the whole batch
         markSaved();
         broadcastLive({ type: "refresh" });
       } else setSave(unsaved.current ? "error" : "idle");
-      setImageNotice(failed.length ? { text: `Couldn't add ${imageNames(failed.map((f) => f.file))}. ${why}`, retry: failed } : null);
+      setNotice(failed.length ? { text: `Couldn't add ${imageNames(failed.map((f) => f.file))}. ${why}`, retry: failed } : null);
     },
-    [boardId, addNode, markSaving, markSaved, broadcastLive],
+    [boardId, addNode, markSaving, markSaved, broadcastLive, fitView, getZoom],
   );
 
   // `at` is where they were dropped. Without it, the batch goes in the middle of the screen or beside what's there.
@@ -1395,7 +1413,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     async (files: File[], at?: { x: number; y: number }) => {
       const images = files.filter((f) => IMAGE_TYPES.includes(f.type));
       if (images.length === 0) {
-        if (files.length) setImageNotice({ text: `Couldn't add ${imageNames(files)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+        if (files.length) setNotice({ text: `Couldn't add ${imageNames(files)}. Only PNG, JPEG, GIF and WebP images are supported.` });
         return;
       }
       const sizes = await Promise.all(images.map(readImageSize));
@@ -1406,7 +1424,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       })));
       const skipped = files.filter((f) => !images.includes(f));
       if (skipped.length) {
-        setImageNotice((n) => n ?? { text: `Skipped ${imageNames(skipped)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+        setNotice((n) => n ?? { text: `Skipped ${imageNames(skipped)}. Only PNG, JPEG, GIF and WebP images are supported.` });
       }
     },
     [placeImages, showSpot],
@@ -1500,6 +1518,59 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const doUndo = useCallback(() => saveStep("undo"), [saveStep]);
   const doRedo = useCallback(() => saveStep("redo"), [saveStep]);
 
+  // With two or more cards selected it tidies those, otherwise the whole board.
+  const tidyUp = useCallback(() => {
+    flush(); // so this is its own step in the undo history
+    const { nodes: all, edges: links } = useCanvasStore.getState();
+    const selected = all.filter((n) => n.selected);
+    const chosen = selected.length > 1 ? selected : all;
+    const rect = (n: Node) => ({ id: n.id, ...n.position, ...nodeSize(n) });
+    const spots = tidy(
+      chosen.map(rect),
+      [
+        ...links.map((e) => [e.source, e.target]),
+        ...chosen.flatMap((n) => { const p = treeOf(n).parentId; return p ? [[p, n.id]] : []; }),
+        ...groups.map((g) => g.nodeIds),
+      ],
+      all.filter((n) => !chosen.includes(n)).map(rect),
+    );
+    if (spots.size === 0) {
+      setNotice({ text: "Nothing to tidy. Connected and grouped cards stay how you arranged them." });
+    } else {
+      handleNodesChange([...spots].map(([id, position]) => ({ id, type: "position" as const, position })));
+      // Bends in a connector only make sense if both ends moved together.
+      for (const e of links) {
+        const bends = (e.data as { waypoints?: unknown[] } | undefined)?.waypoints;
+        if (bends?.length && !shiftedEdges.current.has(e.id) && (spots.has(e.source) || spots.has(e.target))) {
+          useCanvasStore.getState().updateEdge(e.id, { data: { waypoints: [] } });
+          shiftedEdges.current.add(e.id);
+        }
+      }
+      saveBends();
+      flush();
+      setNotice({ text: `Tidied ${spots.size} ${spots.size === 1 ? "card" : "cards"}.`, action: "undo" });
+    }
+    setTimeout(() => void fitView({ nodes: chosen.map((n) => ({ id: n.id })), duration: 400, ...FIT_BOARD }), 30);
+  }, [flush, groups, handleNodesChange, saveBends, fitView]);
+
+  // The Undo in the notice means this tidy, so take it away before it could mean something else.
+  useEffect(() => {
+    if (notice?.action !== "undo") return;
+    const { past } = useCanvasStore.getState();
+    return useCanvasStore.subscribe((s) => { if (s.past !== past) setNotice(null); });
+  }, [notice]);
+
+  // With cards very far apart, fitting them all shows nothing but empty space. Open on the biggest bunch and say so.
+  useEffect(() => {
+    if (!canEdit || !loaded) return;
+    const cards = useCanvasStore.getState().nodes.map((n) => ({ id: n.id, ...n.position, ...nodeSize(n) }));
+    const all = union(cards);
+    if (!all || Math.max(all.w, all.h) <= LOST_SPAN) return;
+    const [biggest] = clusters(cards, (c) => c, 1200).sort((a, b) => b.length - a.length);
+    setTimeout(() => void fitView({ nodes: biggest.map((c) => ({ id: c.id })), ...FIT_BOARD }), 50); // after the opening fit
+    setNotice({ text: "Some cards are very far apart, so they're hard to find.", action: "tidy" });
+  }, [canEdit, loaded, fitView]);
+
   // Edits save as they happen, so this only has work to do after one failed: send everything here again.
   const retryFailedSaves = useCallback(async () => {
     if (!unsaved.current) return;
@@ -1587,6 +1658,15 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       }
       if (isTyping(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
+      if ((e.key === "Enter" || e.key === "F2") && !mod && (e.target as Element | null)?.classList?.contains("react-flow__node")) {
+        // The first Enter selects the card (React Flow does that), the next one edits it.
+        const sel = useCanvasStore.getState().nodes.find((n) => n.id === (e.target as HTMLElement).dataset.id);
+        if (sel?.type === "text" && sel.selected) {
+          e.preventDefault();
+          useCanvasStore.getState().setEditingNode(sel.id);
+        }
+        return;
+      }
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         e.shiftKey ? doRedo() : doUndo();
@@ -1782,15 +1862,13 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     },
     [boardId, runSaving],
   );
-  // Re-parent the right-clicked node under the currently-selected node (cycle-guarded).
-  const attachToSelected = useCallback(
-    (childId: string) => {
-      const sel = useCanvasStore.getState().nodes.find((n) => n.selected && n.id !== childId);
-      if (!sel) return;
-      if (branchIds(childId).includes(sel.id)) return; // would create a cycle
+  // Re-parent the right-clicked card under the one that was selected before (cycle-guarded).
+  const attachTo = useCallback(
+    (childId: string, parentId: string) => {
+      if (branchIds(childId).includes(parentId)) return; // would create a cycle
       useCanvasStore.getState().pushHistory();
-      useCanvasStore.getState().setParent(childId, sel.id);
-      void runSaving(setNodeParent(boardId, childId, sel.id));
+      useCanvasStore.getState().setParent(childId, parentId);
+      void runSaving(setNodeParent(boardId, childId, parentId));
     },
     [boardId, runSaving, branchIds],
   );
@@ -1890,20 +1968,12 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
   // ── ⌘K command palette items (aggregates existing actions + node navigation) ──
   const paletteGroups = useMemo<PaletteGroup[]>(() => {
-    const labelOf = (n: Node): string => {
-      const d = (n.data as Record<string, unknown>) ?? {};
-      if (n.type === "text") return (String(d.text ?? "").split("\n")[0] || "Empty text").slice(0, 60);
-      if (n.type === "swatch") return `Swatch ${String(d.hex ?? "")}`;
-      if (n.type === "link") return String(d.title ?? d.url ?? "Link").slice(0, 60);
-      if (n.type === "image") return String(d.alt ?? "Image");
-      return n.type ?? "Node";
-    };
     const groups: PaletteGroup[] = [];
     if (canEdit) {
       groups.push({
         heading: "Create",
         items: [
-          { id: "add-text", label: "Add text node", hint: `${SPAWN_KEY.text} + arrow`, keywords: "shortcut directional", icon: <Type size={16} />, run: () => void addTile("text") },
+          { id: "add-text", label: "Add text", hint: `${SPAWN_KEY.text} + arrow`, keywords: "shortcut directional", icon: <Type size={16} />, run: () => void addTile("text") },
           { id: "add-swatch", label: "Add color swatch", hint: `${SPAWN_KEY.swatch} + arrow`, keywords: "shortcut directional", icon: <Palette size={16} />, run: () => void addTile("swatch") },
           { id: "add-image", label: "Add image…", icon: <ImageIcon size={16} />, run: () => openImagePicker() },
           { id: "add-link", label: "Add link…", hint: `${SPAWN_KEY.link} + arrow`, keywords: "shortcut directional", icon: <Link2 size={16} />, run: openLinkPopover },
@@ -1918,7 +1988,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
             { id: "ai-generate", label: "Generate mind-map from a prompt…", keywords: "ai claude create", icon: <Sparkles size={16} />, run: openAi },
             ...(selectedNode
               ? [
-                  { id: "ai-expand", label: "Expand selected node with AI", keywords: "ai children ideas", icon: <Sparkles size={16} />, run: () => void runExpandNode(selectedNode.id) },
+                  { id: "ai-expand", label: "Expand selected card with AI", keywords: "ai children ideas", icon: <Sparkles size={16} />, run: () => void runExpandNode(selectedNode.id) },
                   { id: "ai-summarize", label: "Summarize selected branch with AI", keywords: "ai summary", icon: <Sparkles size={16} />, run: () => void runSummarize(selectedNode.id) },
                 ]
               : []),
@@ -1930,6 +2000,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         items: [
           { id: "undo", label: "Undo", hint: k("Z"), icon: <Undo2 size={16} />, run: doUndo },
           { id: "redo", label: "Redo", hint: k("⇧Z"), icon: <Redo2 size={16} />, run: doRedo },
+          { id: "tidy", label: selectedIds.length > 1 ? `Tidy up ${selectedIds.length} selected cards` : "Tidy up the board", keywords: "arrange align layout grid pack lost far", icon: <LayoutGrid size={16} />, run: tidyUp },
           ...(selectedNode
             ? [{ id: "focus-sel", label: "Focus selected branch", keywords: "focus mode", run: () => focusBranch(selectedNode.id) }]
             : []),
@@ -1943,7 +2014,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         items: [
           ...(selectedIds.length
             ? [
-                { id: "tag-sel", label: `Tag ${selectedIds.length} selected node(s)…`, keywords: "label", icon: <Tags size={16} />, run: () => openTagPopover(selectedIds) },
+                { id: "tag-sel", label: `Tag ${selectedIds.length} selected ${selectedIds.length === 1 ? "card" : "cards"}…`, keywords: "label", icon: <Tags size={16} />, run: () => openTagPopover(selectedIds) },
                 { id: "group-sel", label: `Group ${selectedIds.length} selected into a cloud`, keywords: "cluster region", icon: <GroupIcon size={16} />, run: () => void groupSelection() },
               ]
             : []),
@@ -1986,10 +2057,11 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       : [];
     groups.push({ heading: "Go to node", items: nodeItems });
     return groups;
-  }, [canEdit, aiEnabled, nodes, paletteOpen, selectedNode, selectedIds, focusedId, addTile, openImagePicker, openLinkPopover, openAi, runExpandNode, runSummarize, doUndo, doRedo, focusBranch, fitView, getNodes, title, jumpToNode, saveVersionNow, router, boardId, openTagPopover, groupSelection, selectTag, tagCounts, k]);
+  }, [canEdit, aiEnabled, nodes, paletteOpen, selectedNode, selectedIds, focusedId, tidyUp, addTile, openImagePicker, openLinkPopover, openAi, runExpandNode, runSummarize, doUndo, doRedo, focusBranch, fitView, getNodes, title, jumpToNode, saveVersionNow, router, boardId, openTagPopover, groupSelection, selectTag, tagCounts, k]);
 
   // Suggestions only come in on a published board, so there's nothing to moderate before that.
-  const moderating = canEdit && HOSTED && (published || suggestions.length > 0);
+  // Only once there's something to review. Hiding suggestions for a stream is in the More menu.
+  const moderating = canEdit && HOSTED && (suggestions.length > 0 || streamView);
   const menuNode = menu?.nodeId ? displayNodes.find((n) => n.id === menu.nodeId) : null;
   const menuTree = menuNode ? treeOf(menuNode) : null;
 
@@ -2045,21 +2117,14 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         onNodeDragStop={() => {
           draggingNode.current = false;
           setGuides({}); // clear alignment guide lines
-          // Persist any waypoints that rode along with the moved group/selection during this drag.
-          if (shiftedEdges.current.size) {
-            const st = useCanvasStore.getState();
-            for (const id of shiftedEdges.current) {
-              const wp = (st.edges.find((x) => x.id === id)?.data as { waypoints?: { x: number; y: number }[] } | undefined)?.waypoints;
-              if (wp) void updateEdgeStyle(boardId, id, { data: { waypoints: wp } });
-            }
-            shiftedEdges.current = new Set();
-          }
+          saveBends();
         }}
         onNodeContextMenu={(e, n) => {
           if (!canEdit) return;
           e.preventDefault();
           const f = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-          setMenu({ x: e.clientX, y: e.clientY, flowX: f.x, flowY: f.y, nodeId: n.id });
+          setMenu({ x: e.clientX, y: e.clientY, flowX: f.x, flowY: f.y, nodeId: n.id, was: selectedNode?.id });
+          if (!n.selected && n.type !== "cloud" && !parseGhost(n.id)) applyNodeSelection(new Set([n.id]));
         }}
         onPaneContextMenu={(e) => {
           if (!canEdit) return;
@@ -2087,15 +2152,15 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         snapToGrid
         snapGrid={SNAP_GRID}
         minZoom={minZoom}
-        maxZoom={maxZoom}
+        maxZoom={4}
         colorMode={colorMode}
         fitView
+        fitViewOptions={FIT_BOARD}
         proOptions={PRO_OPTIONS}
       >
         <Background gap={16} color="var(--md-sys-color-outline-variant)" />
-        {/* lift the minimap so it doesn't sit under the global ThemeForge FAB (bottom-right) */}
-        <MiniMap pannable zoomable style={{ bottom: 76 }} />
-        <Controls />
+        {nodes.length > 0 && <MiniMap pannable zoomable className="max-sm:hidden" />}
+        <Controls showInteractive={false} fitViewOptions={FIT_BOARD} />
         {collab && <PresenceCursors peers={peers} />}
         {canEdit && (guides.vertical != null || guides.horizontal != null) && (
           <AlignmentGuides vertical={guides.vertical} horizontal={guides.horizontal} />
@@ -2119,7 +2184,8 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
       {/* Compact icon rail. desktop: a single nowrap row over the canvas. mobile: same row, horizontally
           scrollable (children kept shrink-0 so they never squash). */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-nowrap items-center gap-2 overflow-x-auto overflow-y-visible p-3 max-sm:pointer-events-auto max-sm:pb-2 [&>*]:shrink-0 [&>*]:h-9 [&>*]:flex [&>*]:items-center">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
+      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-sm:pointer-events-auto max-sm:overflow-x-auto [&>*]:h-9 [&>*]:shrink-0 [&>*]:flex [&>*]:items-center">
         {/* LEFT: back · title · save */}
         <Link href="/" aria-label="Back to dashboard" title="Back to dashboard" className="pointer-events-auto flex items-center rounded-control border border-outline-variant bg-surface-container/95 p-2 text-on-surface-variant shadow-elev-1 backdrop-blur transition hover:text-on-surface active:scale-[.97]"><ArrowLeft size={16} /></Link>
         {editingTitle && canEdit ? (
@@ -2136,11 +2202,12 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           />
         ) : (
           <button
-            onDoubleClick={() => canEdit && setEditingTitle(true)}
-            title={canEdit ? "Double-click to rename" : undefined}
+            type="button"
+            onClick={() => canEdit && setEditingTitle(true)}
+            title={canEdit ? "Rename" : undefined}
             className="pointer-events-auto rounded-control border border-outline-variant bg-surface-container/95 px-3 py-1.5 text-sm font-medium text-on-surface shadow-elev-1 backdrop-blur transition hover:border-outline"
           >
-            {boardTitle}
+            <span className="max-w-64 truncate max-sm:max-w-20">{boardTitle}</span>
           </button>
         )}
         <SaveBadge status={save} onRetry={retryFailedSaves} />
@@ -2149,16 +2216,16 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         {canEdit && (
           <RailGroup>
             <ToolbarMenu
-              label="Add node"
+              label="Add a card"
               open={railMenu === "add"}
               onToggle={() => toggleRailMenu("add")}
               onClose={closeRailMenu}
-              trigger={<Plus size={16} />}
+              trigger={<span className="flex items-center gap-1 px-1 text-sm font-medium"><Plus size={16} /> <span className="max-sm:sr-only">Add</span></span>}
             >
               <ul role="menu" className="py-1">
+                <MenuItem onClick={() => { openImagePicker(); closeRailMenu(); }}><span className="flex items-center gap-2"><ImageIcon size={15} /> Images</span></MenuItem>
                 <MenuItem onClick={() => { void addTile("text"); closeRailMenu(); }}><span className="flex items-center gap-2"><Type size={15} /> Text</span></MenuItem>
                 <MenuItem onClick={() => { void addTile("swatch"); closeRailMenu(); }}><span className="flex items-center gap-2"><Palette size={15} /> Swatch</span></MenuItem>
-                <MenuItem onClick={() => { openImagePicker(); closeRailMenu(); }}><span className="flex items-center gap-2"><ImageIcon size={15} /> Image</span></MenuItem>
                 <MenuItem onClick={() => { openLinkPopover(); closeRailMenu(); }}><span className="flex items-center gap-2"><Link2 size={15} /> Link</span></MenuItem>
                 <MenuItem onClick={() => { void addTile("spreadsheet"); closeRailMenu(); }}><span className="flex items-center gap-2"><Table2 size={15} /> Spreadsheet</span></MenuItem>
                 <MenuItem onClick={() => { void addTile("tracker"); closeRailMenu(); }}><span className="flex items-center gap-2"><Sigma size={15} /> Tracker</span></MenuItem>
@@ -2169,23 +2236,9 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
         {canEdit && (
           <RailGroup>
-            <IconButton label={`Undo (${k("Z")})`} onClick={doUndo}><Undo2 size={16} /></IconButton>
-            <IconButton label={`Redo (${k("⇧Z")})`} onClick={doRedo}><Redo2 size={16} /></IconButton>
-          </RailGroup>
-        )}
-
-        {canEdit && (
-          <RailGroup>
-            <IconButton label="Tags & groups" onClick={() => setTagPanelOpen((o) => !o)}><Tags size={16} /></IconButton>
-            <IconButton label={selectedIds.length ? `Group ${selectedIds.length} selected into a cloud` : "Select nodes to group them"} onClick={() => void groupSelection()} disabled={selectedIds.length === 0}><GroupIcon size={16} /></IconButton>
-            <IconButton
-              label={`Line jumps where trails cross: ${jumpStyle === "none" ? "off" : jumpStyle} (click to cycle off / arc / gap)`}
-              onClick={() => setJumpStyle(jumpStyle === "none" ? "arc" : jumpStyle === "arc" ? "gap" : "none")}
-              active={jumpStyle !== "none"}
-            >
-              <Spline size={16} />
-            </IconButton>
-            <IconButton label="Toggle the variable tracker ($name(value) aggregates)" onClick={toggleTracker} active={trackerOpen} pressed={trackerOpen}><Sigma size={16} /></IconButton>
+            <IconButton label={`Undo (${k("Z")})`} onClick={doUndo} disabled={!canUndo}><Undo2 size={16} /></IconButton>
+            <IconButton label={`Redo (${k("⇧Z")})`} onClick={doRedo} disabled={!canRedo}><Redo2 size={16} /></IconButton>
+            <IconButton label={selectedIds.length > 1 ? `Tidy up ${selectedIds.length} selected cards` : "Tidy up the board"} onClick={tidyUp} disabled={nodes.length < 2}><LayoutGrid size={16} /> <span className="ml-1 pr-1 text-sm max-lg:hidden">Tidy up</span></IconButton>
           </RailGroup>
         )}
 
@@ -2198,7 +2251,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         {/* Search popover */}
         <RailGroup>
           <ToolbarMenu
-            label="Search nodes"
+            label="Search cards"
             open={railMenu === "search"}
             onToggle={() => toggleRailMenu("search")}
             onClose={closeRailMenu}
@@ -2213,6 +2266,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
                 onChange={(e) => { setQuery(e.target.value); matchIdx.current = 0; }}
                 onKeyDown={(e) => e.key === "Enter" && jumpToMatch()}
                 placeholder="Search…"
+                aria-label="Search cards"
                 className="w-44 rounded-control border border-outline-variant bg-surface px-2 py-1 text-sm text-on-surface outline-none focus:border-primary"
               />
               {query && <span className="text-xs tabular-nums text-on-surface-variant">{matches.length}</span>}
@@ -2220,73 +2274,12 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           </ToolbarMenu>
         </RailGroup>
 
-        {/* Tag-filter popover */}
-        <RailGroup>
-          <ToolbarMenu
-            label="Filter by tag"
-            open={railMenu === "tagfilter"}
-            onToggle={() => toggleRailMenu("tagfilter")}
-            onClose={closeRailMenu}
-            highlight={!!tagFilter}
-            trigger={<Hash size={16} />}
-            panelClassName="p-2"
-          >
-            <input
-              autoFocus
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              placeholder="tag filter"
-              className="w-44 rounded-control border border-outline-variant bg-surface px-2 py-1 text-sm text-on-surface outline-none focus:border-primary"
-            />
-          </ToolbarMenu>
-        </RailGroup>
-
-        {/* More dropdown: Share · Members · History · Export */}
-        <RailGroup>
-          <ToolbarMenu
-            label="More actions"
-            align="right"
-            open={railMenu === "more"}
-            onToggle={() => toggleRailMenu("more")}
-            onClose={closeRailMenu}
-            trigger={<MoreHorizontal size={16} />}
-          >
-            <ul role="menu" className="py-1">
-              {canEdit && HOSTED && (
-                <li role="none">
-                  <Link role="menuitem" href={`/boards/${boardId}/share`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Share2 size={15} /> Share</span></Link>
-                </li>
-              )}
-              {canManageMembers && (
-                <li role="none">
-                  <Link role="menuitem" href={`/boards/${boardId}/members`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Users size={15} /> Members</span></Link>
-                </li>
-              )}
-              {canEdit && HOSTED && (
-                <li role="none">
-                  <Link role="menuitem" href={`/boards/${boardId}/history`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><History size={15} /> History</span></Link>
-                </li>
-              )}
-              {HOSTED && <li role="none" className="my-1 border-t border-outline-variant" aria-hidden />}
-              <MenuItem onClick={() => { void exportPng(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PNG</span></MenuItem>
-              <MenuItem onClick={() => { void exportSvg(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export SVG</span></MenuItem>
-              <MenuItem onClick={() => { void exportPdf(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PDF</span></MenuItem>
-            </ul>
-          </ToolbarMenu>
-        </RailGroup>
-
-        {canEdit && (
-          <button onClick={() => setPaletteOpen(true)} aria-label={`Command palette (${k("K")})`} className="pointer-events-auto flex items-center gap-1 rounded-control border border-outline-variant bg-surface-container/95 px-2 py-1.5 text-xs text-on-surface-variant shadow-elev-1 backdrop-blur transition hover:text-on-surface active:scale-[.97]" title={`Command palette (${k("K")})`}>
-            {isMac ? <><CommandIcon size={14} /> K</> : k("K")}
+        {tagFilter && (
+          <button onClick={() => setTagFilter("")} className="pointer-events-auto flex items-center gap-1 rounded-control border border-primary/40 bg-primary-container px-2 text-xs font-medium text-on-primary-container shadow-elev-1 transition hover:opacity-90">
+            Showing #{tagFilter} <X size={13} aria-label="Clear" />
           </button>
         )}
-
         {/* RIGHT: moderate/stream · suggestions · collab · focused · view-only */}
-        {canEdit && HOSTED && !moderating && (
-          <Link href={`/boards/${boardId}/share`} className="pointer-events-auto ml-auto flex items-center gap-1.5 rounded-control border border-outline-variant bg-surface-container/95 px-3 py-1.5 text-sm font-medium text-on-surface shadow-elev-1 backdrop-blur transition hover:border-outline active:scale-[.97]">
-            <Share2 size={15} /> Share
-          </Link>
-        )}
         {moderating && (
           <div className="pointer-events-auto ml-auto flex items-center gap-0.5 rounded-control border border-outline-variant bg-surface-container/95 p-0.5 shadow-elev-1 backdrop-blur" title="Moderation: review pending suggestions. Stream: clean board for broadcast (only approved show).">
             <button
@@ -2340,42 +2333,103 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           <div className="pointer-events-auto ml-auto rounded-control border border-tertiary/40 bg-tertiary-container/90 px-2 py-1 text-xs font-medium text-on-tertiary-container shadow-elev-1 backdrop-blur">View only</div>
         )}
       </div>
+      <div className="flex shrink-0 items-center gap-2 [&>*]:h-9">
+        {/* Everything that isn't needed all the time */}
+        <RailGroup>
+          <ToolbarMenu
+            label="More actions"
+            align="right"
+            open={railMenu === "more"}
+            onToggle={() => toggleRailMenu("more")}
+            onClose={closeRailMenu}
+            trigger={<MoreHorizontal size={16} />}
+          >
+            <ul role="menu" className="py-1">
+              {canEdit && HOSTED && (
+                <li role="none">
+                  <Link role="menuitem" href={`/boards/${boardId}/share`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Share2 size={15} /> Share</span></Link>
+                </li>
+              )}
+              {canManageMembers && (
+                <li role="none">
+                  <Link role="menuitem" href={`/boards/${boardId}/members`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Users size={15} /> Members</span></Link>
+                </li>
+              )}
+              {canEdit && HOSTED && (
+                <li role="none">
+                  <Link role="menuitem" href={`/boards/${boardId}/history`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><History size={15} /> History</span></Link>
+                </li>
+              )}
+              {canEdit && (
+                <>
+                  {HOSTED && <li role="separator" className="my-1 border-t border-outline-variant" />}
+                  <MenuItem onClick={() => { tidyUp(); closeRailMenu(); }}><span className="flex items-center gap-2"><LayoutGrid size={15} /> Tidy up</span></MenuItem>
+                  <MenuItem onClick={() => { setTagPanelOpen((o) => !o); closeRailMenu(); }}><span className="flex items-center gap-2"><Tags size={15} /> Tags &amp; groups</span></MenuItem>
+                  <MenuItem onClick={() => { toggleTracker(); closeRailMenu(); }}><span className="flex items-center gap-2"><Sigma size={15} /> {trackerOpen ? "Hide" : "Show"} variable totals</span></MenuItem>
+                  <MenuItem onClick={() => setJumpStyle(jumpStyle === "none" ? "arc" : jumpStyle === "arc" ? "gap" : "none")}><span className="flex items-center gap-2"><Spline size={15} /> Where lines cross: {jumpStyle === "none" ? "plain" : jumpStyle}</span></MenuItem>
+                  {published && <MenuItem onClick={() => { setStreamView(!streamView); setReviewOpen(false); setRevealed(null); closeRailMenu(); }}><span className="flex items-center gap-2"><Tv size={15} /> {streamView ? "Show" : "Hide"} suggestions (for streaming)</span></MenuItem>}
+                  <MenuItem onClick={() => { setPaletteOpen(true); closeRailMenu(); }}><span className="flex items-center gap-2"><CommandIcon size={15} /> All commands <kbd className="ml-auto pl-4 font-sans text-xs text-on-surface-variant">{k("K")}</kbd></span></MenuItem>
+                </>
+              )}
+              {(canEdit || HOSTED) && <li role="separator" className="my-1 border-t border-outline-variant" />}
+              <MenuItem onClick={() => { void exportPng(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PNG</span></MenuItem>
+              <MenuItem onClick={() => { void exportSvg(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export SVG</span></MenuItem>
+              <MenuItem onClick={() => { void exportPdf(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PDF</span></MenuItem>
+            </ul>
+          </ToolbarMenu>
+        </RailGroup>
 
-      {canEdit && loaded && nodes.length === 0 && !imageNotice && !linkOpen && (
+        {canEdit && HOSTED && (
+          <Link href={`/boards/${boardId}/share`} className="pointer-events-auto flex h-9 items-center gap-1.5 rounded-control border border-outline-variant bg-surface-container/95 px-3 py-1.5 text-sm font-medium text-on-surface shadow-elev-1 backdrop-blur transition hover:border-outline active:scale-[.97]">
+            <Share2 size={15} /> <span className="max-sm:sr-only">Share</span>
+          </Link>
+        )}
+      </div>
+      </div>
+
+      {canEdit && loaded && nodes.length === 0 && !notice && !linkOpen && (
         <EmptyBoard onImages={() => openImagePicker()} onText={() => void addTile("text")} onLink={() => openLinkPopover()} />
       )}
-      {imageNotice && (
+      {notice && (
         <div
-          role={imageNotice.retry ? "alert" : "status"}
+          role={notice.retry ? "alert" : "status"}
           className="absolute inset-x-3 bottom-8 z-30 mx-auto flex max-w-lg items-center gap-3 rounded-panel border border-outline-variant bg-surface-container p-3 text-sm text-on-surface shadow-elev-3"
         >
-          <p className="min-w-0 flex-1 break-words">{imageNotice.text}</p>
-          {imageNotice.retry && (
-            <button onClick={() => void placeImages(imageNotice.retry!)} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">Try again</button>
+          <p className="min-w-0 flex-1 break-words">{notice.text}</p>
+          {notice.retry && (
+            <button onClick={() => void placeImages(notice.retry!)} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">Try again</button>
           )}
-          <button onClick={() => setImageNotice(null)} className="rounded-control px-2 py-1 text-on-surface-variant hover:underline">Dismiss</button>
+          {notice.action && (
+            <button onClick={() => { setNotice(null); if (notice.action === "undo") doUndo(); else tidyUp(); }} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">
+              {notice.action === "undo" ? "Undo" : "Tidy up"}
+            </button>
+          )}
+          <button onClick={() => setNotice(null)} className="rounded-control px-2 py-1 text-on-surface-variant hover:underline">Dismiss</button>
         </div>
       )}
 
       {menu && canEdit && (
-        <ul role="menu" className="gb-pop-in absolute z-20 min-w-44 overflow-hidden rounded-panel border border-outline-variant bg-surface-container py-1 text-sm text-on-surface shadow-elev-3" style={{ left: menu.x, top: menu.y }} onMouseLeave={() => setMenu(null)}>
+        <ul role="menu" className="gb-pop-in absolute z-20 min-w-44 overflow-hidden rounded-panel border border-outline-variant bg-surface-container py-1 text-sm text-on-surface shadow-elev-3" ref={keepOnScreen} style={{ left: menu.x, top: menu.y }}>
           {menu.nodeId ? (
             <>
+              {menuNode?.type === "text" && <MenuItem onClick={() => { setEditingNode(menu.nodeId!); setMenu(null); }}>Edit text</MenuItem>}
+              <MenuItem onClick={() => { void duplicateNodes([menu.nodeId!]); setMenu(null); }}>Duplicate</MenuItem>
+              <MenuItem onClick={() => { zOrder(menu.nodeId!, true); setMenu(null); }}>Bring to front</MenuItem>
+              <MenuItem onClick={() => { zOrder(menu.nodeId!, false); setMenu(null); }}>Send to back</MenuItem>
+              {selectedIds.length > 1 && <MenuItem onClick={() => { tidyUp(); setMenu(null); }}>Tidy up selection ({selectedIds.length})</MenuItem>}
+              {selectedIds.length > 1 && <MenuItem onClick={() => { void groupSelection(); setMenu(null); }}>Group selection ({selectedIds.length})</MenuItem>}
+              {selectedIds.length > 1 && <MenuItem onClick={() => { openTagPopover(selectedIds); setMenu(null); }}>Tag selection ({selectedIds.length})…</MenuItem>}
               {menuTree?.hasChildren && (
                 <MenuItem onClick={() => { setCollapsedFor(menu.nodeId!, !menuTree.collapsed); setMenu(null); }}>
                   {menuTree.collapsed ? "Expand branch" : "Collapse branch"}
                 </MenuItem>
               )}
-              <MenuItem onClick={() => { focusBranch(menu.nodeId!); setMenu(null); }}>Focus branch</MenuItem>
-              <MenuItem onClick={() => { openTagPopover(branchIds(menu.nodeId!)); setMenu(null); }}>Tag branch…</MenuItem>
-              {selectedIds.length > 1 && <MenuItem onClick={() => { openTagPopover(selectedIds); setMenu(null); }}>Tag selection ({selectedIds.length})…</MenuItem>}
+              {(menuTree?.hasChildren || edges.some((e) => e.source === menu.nodeId)) && <MenuItem onClick={() => { focusBranch(menu.nodeId!); setMenu(null); }}>Focus branch</MenuItem>}
+              {menuTree?.hasChildren && <MenuItem onClick={() => { openTagPopover(branchIds(menu.nodeId!)); setMenu(null); }}>Tag branch…</MenuItem>}
               {menuTree?.parentId && <MenuItem onClick={() => { detachNode(menu.nodeId!); setMenu(null); }}>Detach from parent</MenuItem>}
-              {selectedNode && selectedNode.id !== menu.nodeId && <MenuItem onClick={() => { attachToSelected(menu.nodeId!); setMenu(null); }}>Make child of selected node</MenuItem>}
+              {menu.was && menu.was !== menu.nodeId && nodesById.has(menu.was) && <MenuItem onClick={() => { attachTo(menu.nodeId!, menu.was!); setMenu(null); }}>Make child of {labelOf(nodesById.get(menu.was)!).slice(0, 24)}</MenuItem>}
               {aiEnabled && <MenuItem onClick={() => { void runExpandNode(menu.nodeId!); setMenu(null); }}>✨ Expand with AI</MenuItem>}
               {aiEnabled && <MenuItem onClick={() => { void runSummarize(menu.nodeId!); setMenu(null); }}>✨ Summarize branch</MenuItem>}
-              <MenuItem onClick={() => { void duplicateNodes([menu.nodeId!]); setMenu(null); }}>Duplicate</MenuItem>
-              <MenuItem onClick={() => { zOrder(menu.nodeId!, true); setMenu(null); }}>Bring to front</MenuItem>
-              <MenuItem onClick={() => { zOrder(menu.nodeId!, false); setMenu(null); }}>Send to back</MenuItem>
               <MenuItem danger onClick={() => { deleteNode(menu.nodeId!); setMenu(null); }}>Delete</MenuItem>
             </>
           ) : (
@@ -2392,7 +2446,16 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         </ul>
       )}
 
-      {canEdit && <Inspector boardId={boardId} node={selectedNode} edge={selectedEdge} />}
+      {canEdit && (
+        <Inspector
+          boardId={boardId}
+          node={selectedNode}
+          edge={selectedEdge}
+          onEditText={setEditingNode}
+          onDuplicate={(id) => void duplicateNodes([id])}
+          onDelete={({ node, edge }) => void removeFromFlow({ nodes: node ? [{ id: node }] : [], edges: edge ? [{ id: edge }] : [] })}
+        />
+      )}
 
       {aiEnabled && aiBusy && !aiOpen && (
         <div role="status" aria-live="polite" className="gb-fade-in pointer-events-none absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-control border border-primary/40 bg-primary-container px-3 py-1.5 text-sm font-medium text-on-primary-container shadow-elev-2">
@@ -2705,7 +2768,8 @@ function ConnectArrows({
 }) {
   const { w, h } = nodeSize(node);
   const { x, y } = node.position;
-  const OFF = 18;
+  // A selected card has its rotate handle above it, and a picture its Crop button below, so those arrows sit further out.
+  const OFF = 18, TOP = node.selected ? 46 : OFF, BOTTOM = node.selected && node.type === "image" ? 58 : OFF;
   // Follow a tilted node: rotate each arrow's position around the node center, and spin the glyph by the
   // same angle so e.g. the "right" arrow points down-right when the node is turned 45°.
   const rot = Number((node.data as { rotation?: number }).rotation ?? 0) || 0;
@@ -2717,9 +2781,9 @@ function ConnectArrows({
   type Dir = "top" | "right" | "bottom" | "left";
   const arrows: { dir: Dir; cx: number; cy: number; Icon: typeof ArrowUp }[] = (
     [
-      { dir: "top", px: x + w / 2, py: y - OFF, Icon: ArrowUp },
+      { dir: "top", px: x + w / 2, py: y - TOP, Icon: ArrowUp },
       { dir: "right", px: x + w + OFF, py: y + h / 2, Icon: ArrowRight },
-      { dir: "bottom", px: x + w / 2, py: y + h + OFF, Icon: ArrowDown },
+      { dir: "bottom", px: x + w / 2, py: y + h + BOTTOM, Icon: ArrowDown },
       { dir: "left", px: x - OFF, py: y + h / 2, Icon: ArrowLeft },
     ] as const
   ).map((a) => { const p = spin(a.px, a.py); return { dir: a.dir, cx: p.x, cy: p.y, Icon: a.Icon }; });
@@ -2737,8 +2801,8 @@ function ConnectArrows({
   };
   // Strip anchor + transform per direction (just outside the hovered arrow, pointing away from the node).
   const stripBase = openDir && ({
-    top: { ax: x + w / 2, ay: y - OFF - 12, t: "translate(-50%, -100%)" },
-    bottom: { ax: x + w / 2, ay: y + h + OFF + 12, t: "translate(-50%, 0%)" },
+    top: { ax: x + w / 2, ay: y - TOP - 12, t: "translate(-50%, -100%)" },
+    bottom: { ax: x + w / 2, ay: y + h + BOTTOM + 12, t: "translate(-50%, 0%)" },
     right: { ax: x + w + OFF + 12, ay: y + h / 2, t: "translate(0%, -50%)" },
     left: { ax: x - OFF - 12, ay: y + h / 2, t: "translate(-100%, -50%)" },
   } as const)[openDir];
@@ -2759,7 +2823,9 @@ function ConnectArrows({
             e.preventDefault();
             onSpawn(node, a.dir);
           }}
-          title={`Add a connected ${spawnKind} node ${a.dir} — hover to pick a type`}
+          title={`Add a connected ${spawnKind} card (${a.dir}). Hover to pick a type.`}
+          aria-label={`Add a connected ${spawnKind} card (${a.dir})`}
+          onClick={(e) => { if (e.detail === 0) onSpawn(node, a.dir); }} // from the keyboard; a pointer already spawned
           className="nodrag nopan pointer-events-auto absolute z-50 flex h-5 w-5 items-center justify-center rounded-full border border-primary/40 bg-surface-container text-primary shadow-elev-1 transition hover:bg-primary hover:text-on-primary active:scale-90"
           style={{ transform: `translate(-50%, -50%) translate(${a.cx}px, ${a.cy}px) rotate(${rot}deg)` }}
         >
@@ -3012,7 +3078,16 @@ function ToolbarMenu({
       if (!ref.current?.contains(e.target) && !panelRef.current?.contains(e.target)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        ref.current?.querySelector("button")?.focus();
+      }
+      const items = [...(panelRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (!step || !items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      items[at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length].focus();
     };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);

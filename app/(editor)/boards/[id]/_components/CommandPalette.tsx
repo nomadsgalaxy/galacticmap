@@ -1,8 +1,8 @@
 "use client";
 
+import { Search } from "lucide-react";
 import { Command } from "cmdk";
 import type { ReactNode } from "react";
-import { useModKey } from "@/app/_components/useModKey";
 
 export type PaletteItem = {
   id: string;
@@ -26,7 +26,6 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
   groups: PaletteGroup[];
 }) {
-  const { mod } = useModKey();
   if (!open) return null;
   return (
     <div
@@ -49,10 +48,10 @@ export function CommandPalette({
         className="gb-pop-in relative mt-[12vh] w-[min(92vw,560px)] overflow-hidden rounded-modal border border-outline-variant bg-surface-container shadow-elev-4"
       >
         <div className="flex items-center gap-2 border-b border-outline-variant px-3">
-          <span className="shrink-0 text-xs text-on-surface-variant">{mod}</span>
+          <Search size={15} className="shrink-0 text-on-surface-variant" />
           <Command.Input
             autoFocus
-            placeholder="Type a command or search nodes…"
+            placeholder="Type a command or find a card…"
             className="w-full bg-transparent py-3 text-sm text-on-surface outline-none placeholder:text-on-surface-variant"
           />
         </div>
@@ -65,7 +64,7 @@ export function CommandPalette({
               <Command.Group
                 key={g.heading}
                 heading={g.heading}
-                className="px-1.5 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-on-surface-variant [&_[cmdk-group-items]]:mt-1"
+                className="px-1.5 pb-1 pt-2 text-xs text-on-surface-variant [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-items]]:mt-1"
               >
                 {g.items.map((item) => (
                   <Command.Item

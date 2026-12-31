@@ -41,38 +41,39 @@ async function Share({ params }: { params: Promise<{ id: string }> }) {
       <PageHeader back={`/boards/${id}`} backLabel="Back to board" title={`Share · ${meta?.title}`} />
 
       <section className="mb-6 rounded-panel border border-outline-variant bg-surface-container p-4">
-        <h2 className="mb-1 text-sm font-semibold">Public board</h2>
+        <h2 className="mb-1 text-sm font-semibold">Public link</h2>
         <p className="mb-3 text-xs text-on-surface-variant">
-          Publishes a live, read-only view of everything on it, images included, that updates as
-          you edit. Hidden notes stay private. Visitors&apos; suggestions appear on your board in real time as hazy ghosts — hover or
-          click one to accept or discard it. They never change the board until you adopt them. This list
-          is a bulk fallback: accept or reject a whole submission at once.
+          Anyone with the link can see this board and its images, and your edits as you make them. Hidden notes
+          stay private.
         </p>
         {published && share ? (
           <div className="space-y-3">
             <CopyField path={`/p/${share.secret}`} />
-            <p className="text-xs text-on-surface-variant">Live — visitors see your edits update in real time.</p>
             <div className="flex flex-wrap items-center gap-2">
               <form action={async () => { "use server"; await setSuggestionsOpen(id, !share.suggestionsOpen); }}>
                 <button className="rounded-control border border-outline-variant px-3 py-1.5 text-sm text-on-surface-variant transition hover:bg-surface-variant hover:text-on-surface active:scale-[.98]">
-                  {share.suggestionsOpen ? "Close suggestions" : "Open suggestions"}
+                  {share.suggestionsOpen ? "Stop taking suggestions" : "Let visitors suggest cards"}
                 </button>
               </form>
               <form action={async () => { "use server"; await unpublishShare(id); }}>
-                <button className="rounded-control px-3 py-1.5 text-sm text-error transition hover:bg-error-container hover:text-on-error-container active:scale-[.98]">Unpublish</button>
+                <button className="rounded-control px-3 py-1.5 text-sm text-error transition hover:bg-error-container hover:text-on-error-container active:scale-[.98]">Turn off the link</button>
               </form>
             </div>
-            <p className="text-xs text-on-surface-variant">
-              Suggestions: {share.suggestionsOpen ? "open" : "closed"}.
-            </p>
+            {share.suggestionsOpen && (
+              <p className="text-xs text-on-surface-variant">
+                Suggestions show up on your board as you get them. Nothing changes until you accept one.
+              </p>
+            )}
           </div>
         ) : (
           <form action={async () => { "use server"; await publishShare(id); }}>
-            <button className="rounded-control bg-primary px-4 py-2 text-sm font-medium text-on-primary shadow-elev-1 transition hover:opacity-90 active:scale-[.98]">Publish public board</button>
+            <button className="rounded-control bg-primary px-4 py-2 text-sm font-medium text-on-primary shadow-elev-1 transition hover:opacity-90 active:scale-[.98]">Create public link</button>
           </form>
         )}
       </section>
 
+      {(share?.suggestionsOpen && published) || suggestions.length > 0 ? (
+      <>
       <h2 className="mb-2 text-sm font-semibold text-on-surface-variant">
         Pending suggestions ({suggestions.length})
       </h2>
@@ -122,6 +123,8 @@ async function Share({ params }: { params: Promise<{ id: string }> }) {
           })}
         </ul>
       )}
+      </>
+      ) : null}
     </>
   );
 }

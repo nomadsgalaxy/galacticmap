@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/app/_components/PageHeader";
@@ -9,6 +10,13 @@ export default function AccountSettingsPage() {
   return (
     <main className="mx-auto w-full max-w-2xl p-6 pb-24">
       <PageHeader back="/" backLabel="Back to dashboard" title="Account" />
+      <section className="mb-6 rounded-panel border border-outline-variant bg-surface-container p-4">
+        <h2 className="text-sm font-semibold text-on-surface">API tokens</h2>
+        <p className="mb-3 mt-1 text-sm text-on-surface-variant">Let an agent or a script work on your boards.</p>
+        <Link href="/settings/tokens" className="rounded-control border border-outline-variant px-3 py-1.5 text-sm text-on-surface-variant transition hover:bg-surface-variant hover:text-on-surface">
+          Manage tokens
+        </Link>
+      </section>
       <Suspense fallback={<p className="text-sm text-on-surface-variant">Loading…</p>}>
         <DangerZone />
       </Suspense>

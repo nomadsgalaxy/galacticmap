@@ -43,7 +43,7 @@ async function History({ params }: { params: Promise<{ id: string }> }) {
         >
           <input
             name="label"
-            placeholder="Version name (optional, e.g. 'before redesign')"
+            placeholder="Version name (optional, e.g. 'before redesign')" aria-label="Version name"
             maxLength={120}
             className="flex-1 rounded-control border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface outline-none focus-visible:border-primary"
           />

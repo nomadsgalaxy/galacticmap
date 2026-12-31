@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Palette as PaletteIcon, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
 import {
   applyTheme,
@@ -20,6 +20,17 @@ const WCAG_PAIRS: Array<[string, keyof ReturnType<typeof deriveScheme>, keyof Re
   ["Accent on bg", "primary", "surface"],
 ];
 
+const OPEN = "gb-open-theme";
+
+/** Opens the theme panel. It sits in the footer, so it's on every page without floating over the board. */
+export function ThemeButton() {
+  return (
+    <button type="button" onClick={() => window.dispatchEvent(new Event(OPEN))} className="font-medium text-on-surface hover:underline">
+      Theme
+    </button>
+  );
+}
+
 export function ThemeForge() {
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
@@ -27,6 +38,12 @@ export function ThemeForge() {
   const snapshot = useRef<ThemeConfig>(theme);
   const raf = useRef<number | null>(null);
   const imgInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(OPEN, show);
+    return () => window.removeEventListener(OPEN, show);
+  }, []);
 
   // Keep draft in sync when opening.
   useEffect(() => {
@@ -68,17 +85,7 @@ export function ThemeForge() {
   const palette = deriveScheme(draft.seed, variant);
   const hct = hexToHct(draft.seed);
 
-  if (!open) {
-    return (
-      <button
-        onClick={() => setOpen(true)}
-        title="Customize theme"
-        className="fixed bottom-4 right-4 z-50 flex h-11 w-11 items-center justify-center rounded-full bg-primary text-on-primary shadow-elev-3 transition hover:opacity-90 active:scale-[.97]"
-      >
-        <PaletteIcon className="h-5 w-5" />
-      </button>
-    );
-  }
+  if (!open) return null;
 
   return (
     <div className="gb-pop-in fixed bottom-4 right-4 z-50 w-80 rounded-modal border border-outline-variant bg-surface-container p-4 text-on-surface shadow-elev-3">
