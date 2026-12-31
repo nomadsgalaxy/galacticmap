@@ -3,6 +3,7 @@
 import type * as Hosted from "@/app/(editor)/boards/[id]/actions";
 import type { GroupDTO as Group } from "@/app/lib/tag-actions";
 import type { SnapshotEdge, SnapshotNode } from "@/app/lib/types";
+import { resolveParents } from "@/app/lib/graph-changes";
 import { parseNodeData } from "@/app/lib/types";
 import { toImageBlob, type LocalAsset } from "./board-file";
 import { addAsset, updateBoard } from "./db";
@@ -138,9 +139,10 @@ export const deleteElements: typeof Hosted.deleteElements = async (boardId, node
 type SyncNode = Pick<SnapshotNode, "id" | "type" | "x" | "y" | "width" | "height" | "zIndex" | "parentId" | "collapsed" | "order" | "data">;
 type SyncEdge = Pick<SnapshotEdge, "id" | "source" | "target" | "type" | "animated" | "label" | "data">;
 
-/** Undo and redo: make the stored board match what's on the canvas. */
-export async function syncBoardGraph(boardId: string, nodes: SyncNode[], edges: SyncEdge[]): Promise<{ ok: true }> {
-  const known = new Set(nodes.map((n) => n.id));
+/** Save part of the canvas: write what's given, delete only what's in `removed`. Another tab may have added the rest. */
+export async function syncBoardGraph(
+  boardId: string, nodes: SyncNode[], edges: SyncEdge[], removed: { nodes: string[]; edges: string[] },
+): Promise<{ ok: true }> {
   await updateBoard(boardId, (b) => {
     const stored = new Map(b.nodes.map((n) => [n.id, n.data]));
     // Content over a limit was refused when it was typed; keep the last saved version, or the export won't import.
@@ -153,10 +155,17 @@ export async function syncBoardGraph(boardId: string, nodes: SyncNode[], edges: 
         throw e;
       }
     };
-    b.nodes = nodes.map((n) => ({
-      ...n, layout: "manual", data: clean(n), parentId: n.parentId && known.has(n.parentId) ? n.parentId : null,
-    }));
-    b.edges = edges.filter((e) => known.has(e.source) && known.has(e.target)).map((e) => ({ ...e, kind: "connector" }));
+    // A Map keeps each card's place in the stacking order when it's overwritten.
+    const nodeById = new Map(b.nodes.map((n) => [n.id, n]));
+    const edgeById = new Map(b.edges.map((e) => [e.id, e]));
+    for (const id of removed.nodes) nodeById.delete(id);
+    for (const id of removed.edges) edgeById.delete(id);
+    const parentOf = resolveParents([...nodeById.values()], nodes);
+    for (const n of nodes) nodeById.set(n.id, { ...n, layout: "manual", data: clean(n), parentId: parentOf.get(n.id) ?? null });
+    for (const e of edges) edgeById.set(e.id, { ...e, kind: "connector" });
+    b.nodes = [...nodeById.values()];
+    for (const n of b.nodes) if (n.parentId && !nodeById.has(n.parentId)) n.parentId = null;
+    b.edges = [...edgeById.values()].filter((e) => nodeById.has(e.source) && nodeById.has(e.target));
   });
   return ok;
 }

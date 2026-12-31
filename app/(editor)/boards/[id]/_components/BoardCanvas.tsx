@@ -53,6 +53,7 @@ import {
   savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
   addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
 } from "@/app/lib/board-client";
+import { graphChanges } from "@/app/lib/graph-changes";
 import type { SnapshotNode, SnapshotEdge } from "@/app/lib/types";
 
 // A live public suggestion overlaid as ghosts: one anonymous author's working sub-graph (inert; never
@@ -302,7 +303,7 @@ const syncNode = (n: Node) => {
   const raw = (n.data as Record<string, unknown>) ?? {};
   const { _tree, ...data } = raw; // never persist client-only tree metadata into data column
   void _tree;
-  const { parentId, collapsed, order } = treeOf(n); // the browser edition restores these on undo; the server action ignores them
+  const { parentId, collapsed, order } = treeOf(n);
   return {
     id: n.id,
     type: (n.type as string) ?? "text",
@@ -455,6 +456,14 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     [boardId, canEdit],
   );
 
+  // Set when any save fails, and kept until everything has been sent again: a later save that works would
+  // otherwise show "Saved" over the one that was lost.
+  const unsaved = useRef(false);
+  const markFailed = useCallback(() => {
+    unsaved.current = true;
+    setSave("error");
+  }, []);
+
   const runSaving = useCallback(
     async <T,>(p: Promise<T>): Promise<T | undefined> => {
       markSaving();
@@ -464,11 +473,11 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         broadcastLive({ type: "refresh" }); // tell spectators a change committed
         return r;
       } catch {
-        setSave("error");
+        markFailed();
         return undefined;
       }
     },
-    [markSaving, markSaved, broadcastLive],
+    [markSaving, markSaved, markFailed, broadcastLive],
   );
 
   useEffect(() => {
@@ -476,7 +485,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   }, [init, boardId, canEdit, initialNodes, initialEdges]);
 
   // An agent (or any API client) changed the board: merge it into the canvas AND the undo history, so undo
-  // only rewinds this person's own edits and its full-graph save never deletes what the agent added.
+  // only rewinds this person's own edits and never deletes what the agent added.
   const applyGraphChange = useCallback((g: GraphChangeFrame) => {
     const upNodes = new Map((g.nodes ?? []).map((n) => [n.id, toRFNode(n)]));
     const upEdges = new Map((g.edges ?? []).map((e) => [e.id, toRFEdge(e)]));
@@ -968,7 +977,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         markSaved();
         broadcastLive({ type: "refresh" }); // sync spectators to the persisted positions
       })
-      .catch(() => setSave("error"));
+      .catch(() => markFailed());
   }, [boardId, markSaving, markSaved, broadcastLive]);
 
   const scheduleFlush = useCallback(() => {
@@ -1392,20 +1401,27 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     [boardId, addNode, runSaving],
   );
 
-  const syncNow = useCallback(() => {
-    // Under live collab the Yjs flush is the source of truth; a destructive full-graph reconcile
-    // here would resurrect remotely-deleted nodes and delete peers' concurrent additions.
-    if (collabOn) return;
+  // Undo/redo save only what the step changed. This tab may be behind the server (a second tab, another
+  // person), so it must never overwrite or delete things it didn't touch.
+  const saveStep = useCallback((step: "undo" | "redo") => {
     const { nodes: ns, edges: es } = useCanvasStore.getState();
-    void runSaving(syncBoardGraph(boardId, ns.map(syncNode), es.map(syncEdge)));
+    const after = useCanvasStore.getState()[step]();
+    // Under live collab the Yjs flush is the source of truth, and this step can include peers' changes.
+    if (!after || collabOn) return;
+    const nodes = graphChanges(ns.map(syncNode), after.nodes.map(syncNode));
+    const edges = graphChanges(es.map(syncEdge), after.edges.map(syncEdge));
+    void runSaving(syncBoardGraph(boardId, nodes.changed, edges.changed, { nodes: nodes.removed, edges: edges.removed }));
   }, [boardId, runSaving, collabOn]);
+  const doUndo = useCallback(() => saveStep("undo"), [saveStep]);
+  const doRedo = useCallback(() => saveStep("redo"), [saveStep]);
 
-  const doUndo = useCallback(() => {
-    if (useCanvasStore.getState().undo()) syncNow();
-  }, [syncNow]);
-  const doRedo = useCallback(() => {
-    if (useCanvasStore.getState().redo()) syncNow();
-  }, [syncNow]);
+  // Edits save as they happen, so this only has work to do after one failed: send everything here again.
+  const retryFailedSaves = useCallback(async () => {
+    if (collabOn || !unsaved.current) return;
+    const { nodes: ns, edges: es } = useCanvasStore.getState();
+    unsaved.current = false; // a save that fails meanwhile sets it again
+    await runSaving(syncBoardGraph(boardId, ns.map(syncNode), es.map(syncEdge), { nodes: [], edges: [] }));
+  }, [boardId, runSaving, collabOn]);
 
   const setCollapsedFor = useCallback(
     (id: string, collapsed: boolean) => {
@@ -1473,7 +1489,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         if (canEdit) {
           (document.activeElement as HTMLElement | null)?.blur?.(); // commit any open text editor first
           flush(); // persist pending positions now
-          syncNow(); // full graph reconcile (no-op under live collab)
+          void retryFailedSaves();
         }
         return;
       }
@@ -1527,7 +1543,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", disarm);
     };
-  }, [canEdit, addImageFile, centerPos, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, syncNow]);
+  }, [canEdit, addImageFile, centerPos, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, retryFailedSaves]);
 
   // ── Search ──
   const matches = useMemo(() => {
@@ -1621,7 +1637,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         if (created.length) useCanvasStore.getState().pushHistory();
         for (const n of created) addNode(toRFNode(n));
       } catch {
-        setSave("error");
+        markFailed();
       } finally {
         setAiBusy(false);
       }
@@ -1638,7 +1654,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         addNode(toRFNode(node));
         setTimeout(() => jumpToNode(node.id), 60);
       } catch {
-        setSave("error");
+        markFailed();
       } finally {
         setAiBusy(false);
       }

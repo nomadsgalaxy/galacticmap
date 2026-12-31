@@ -66,6 +66,7 @@ routing, caching or Server Actions (see `AGENTS.md`).
 | `ai.ts`, `ai-actions.ts` | Generate map, expand node, summarize. Hidden unless `ANTHROPIC_API_KEY` is set |
 | `live-bus.ts` | In-memory per-board event bus for the public SSE stream. Single instance only |
 | `ratelimit.ts`, `net.ts` | In-memory token bucket; real client IP behind `TRUSTED_PROXY_HOPS` |
+| `graph-changes.ts` | What an undo changed, so its save leaves everyone else's work alone. Pure, tested in `scripts/test-graph-changes.mjs` |
 | `cache-tags.ts` | Cache tag names, shared by readers and mutators |
 | `admin.ts`, `admin-actions.ts` | Instance-admin reads and actions |
 | `storage/driver.ts` | Local disk storage for uploads (`data/uploads`). Swap point for S3/R2 |

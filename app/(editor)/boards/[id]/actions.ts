@@ -2,6 +2,7 @@
 
 import { updateTag } from "next/cache";
 import { Prisma } from "@prisma/client";
+import { resolveParents } from "@/app/lib/graph-changes";
 import { prisma } from "@/app/lib/db";
 import { getPrincipal } from "@/app/lib/session";
 import { assertCan } from "@/app/lib/authz";
@@ -224,7 +225,8 @@ export async function updateEdgeStyle(
   return { ok: true };
 }
 
-// Full-graph reconcile (used by undo/redo): make the DB match the given node/edge set.
+// Save part of the canvas (undo/redo, and resending after a failed save). It writes what it's given and deletes only
+// what's in `removed`: the caller may be out of date, so anything else in the DB could be newer work.
 type SyncNode = {
   id: string;
   type: string;
@@ -233,6 +235,9 @@ type SyncNode = {
   width?: number | null;
   height?: number | null;
   zIndex?: number;
+  parentId: string | null;
+  collapsed: boolean;
+  order: number;
   data?: Record<string, unknown>;
 };
 type SyncEdge = {
@@ -250,6 +255,7 @@ export async function syncBoardGraph(
   boardId: string,
   nodes: SyncNode[],
   edges: SyncEdge[],
+  removed: { nodes: string[]; edges: string[] },
 ): Promise<{ ok: true }> {
   await assertCan(await getPrincipal(), boardId, "node:edit");
   // Node.id/Edge.id are global PKs, so an upsert by {id} could match (and overwrite) another
@@ -264,13 +270,11 @@ export async function syncBoardGraph(
   const blockEdge = new Set(foreignEdges.map((e) => e.id));
   const safeNodes = nodes.filter((n) => !blockNode.has(n.id));
   const safeEdges = edges.filter((e) => !blockEdge.has(e.id));
-  const nodeIds = safeNodes.map((n) => n.id);
-  const edgeIds = safeEdges.map((e) => e.id);
-  await prisma.$transaction([
-    prisma.edge.deleteMany({ where: { boardId, id: { notIn: edgeIds.length ? edgeIds : ["__none__"] } } }),
-    prisma.node.deleteMany({ where: { boardId, id: { notIn: nodeIds.length ? nodeIds : ["__none__"] } } }),
-    ...safeNodes.map((n) =>
-      prisma.node.upsert({
+  await prisma.$transaction(async (tx) => {
+    await tx.edge.deleteMany({ where: { boardId, id: { in: removed.edges } } });
+    await tx.node.deleteMany({ where: { boardId, id: { in: removed.nodes } } });
+    for (const n of safeNodes) {
+      await tx.node.upsert({
         where: { id: n.id },
         create: {
           id: n.id,
@@ -282,6 +286,8 @@ export async function syncBoardGraph(
           width: n.width ?? null,
           height: n.height ?? null,
           zIndex: n.zIndex ?? 0,
+          collapsed: n.collapsed,
+          order: n.order,
           data: asJson(n.data),
         },
         update: {
@@ -291,12 +297,19 @@ export async function syncBoardGraph(
           width: n.width ?? null,
           height: n.height ?? null,
           zIndex: n.zIndex ?? 0,
+          collapsed: n.collapsed,
+          order: n.order,
           data: asJson(n.data),
         },
-      }),
-    ),
-    ...safeEdges.map((e) =>
-      prisma.edge.upsert({
+      });
+    }
+    // Parents go in once every node exists.
+    const stored = await tx.node.findMany({ where: { boardId }, select: { id: true, parentId: true } });
+    for (const [id, parentId] of resolveParents(stored, safeNodes)) {
+      await tx.node.update({ where: { id }, data: { parentId } });
+    }
+    for (const e of safeEdges) {
+      await tx.edge.upsert({
         where: { id: e.id },
         create: {
           id: e.id,
@@ -317,9 +330,9 @@ export async function syncBoardGraph(
           label: e.label ?? null,
           data: asJson(e.data),
         },
-      }),
-    ),
-  ]);
+      });
+    }
+  });
   updateTag(tags.board(boardId));
   return { ok: true };
 }
