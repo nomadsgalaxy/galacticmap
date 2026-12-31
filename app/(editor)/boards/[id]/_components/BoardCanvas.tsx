@@ -48,12 +48,11 @@ import { PresenceCursors } from "../_collab/PresenceCursors";
 import { useModKey } from "@/app/_components/useModKey";
 import { useColorMode } from "@/app/_components/useColorMode";
 import { exportPdf, exportPng, exportSvg } from "./exportImage";
-import { createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, syncBoardGraph, toggleCollapse, updateNodeData, updateEdgeStyle } from "../actions";
-import { generateMap, expandNodeAI, summarizeBranch } from "@/app/lib/ai-actions";
-import { saveVersion } from "@/app/lib/version-actions";
-import { addTagsToNodes, createGroup, deleteGroup, updateGroup, type GroupDTO } from "@/app/lib/tag-actions";
-import { renameBoard } from "@/app/lib/board-actions";
-import { acceptSuggestion, discardSuggestionItems } from "@/app/lib/share-actions";
+import {
+  HOSTED, createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, syncBoardGraph, toggleCollapse, updateNodeData, updateEdgeStyle,
+  savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
+  addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
+} from "@/app/lib/board-client";
 import type { SnapshotNode, SnapshotEdge } from "@/app/lib/types";
 
 // A live public suggestion overlaid as ghosts: one anonymous author's working sub-graph (inert; never
@@ -303,6 +302,7 @@ const syncNode = (n: Node) => {
   const raw = (n.data as Record<string, unknown>) ?? {};
   const { _tree, ...data } = raw; // never persist client-only tree metadata into data column
   void _tree;
+  const { parentId, collapsed, order } = treeOf(n); // the browser edition restores these on undo; the server action ignores them
   return {
     id: n.id,
     type: (n.type as string) ?? "text",
@@ -311,6 +311,9 @@ const syncNode = (n: Node) => {
     width: typeof n.width === "number" ? n.width : null,
     height: typeof n.height === "number" ? n.height : null,
     zIndex: typeof n.zIndex === "number" ? n.zIndex : 0,
+    parentId,
+    collapsed,
+    order,
     data,
   };
 };
@@ -356,7 +359,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const pendingPos = useRef<{ x: number; y: number } | null>(null);
   const { isMac, k } = useModKey();
   const colorMode = useColorMode();
-  const collabOn = collabEnabled() && canEdit;
+  const collabOn = HOSTED && collabEnabled() && canEdit;
   const { handle: collab, peers, connected: collabConnected } = useCollab(boardId, collabOn, { name: meName });
   const applyingRemote = useRef(false);
   const cursorThrottle = useRef(0);
@@ -441,7 +444,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const liveThrottle = useRef(0);
   const broadcastLive = useCallback(
     (body: { type: "pos"; nodes: { id: string; x: number; y: number }[] } | { type: "refresh" }) => {
-      if (!canEdit) return;
+      if (!canEdit || !HOSTED) return;
       void fetch(`/api/boards/${boardId}/live`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -502,7 +505,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
 
   // Live suggestions: subscribe to the authenticated editor stream and keep the ghost layer in sync.
   useEffect(() => {
-    if (!canEdit) return;
+    if (!canEdit || !HOSTED) return;
     const dropItems = (list: SuggestionDTO[], sugId: string, tempIds: Set<string>) =>
       list.flatMap((x) => {
         if (x.id !== sugId) return [x];
@@ -960,17 +963,10 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       }));
     if (positions.length === 0) return;
     markSaving();
-    void fetch(`/api/boards/${boardId}/graph`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ positions }),
-      keepalive: true,
-    })
-      .then((r) => {
-        if (r.ok) {
-          markSaved();
-          broadcastLive({ type: "refresh" }); // sync spectators to the persisted positions
-        } else setSave("error");
+    void savePositions(boardId, positions)
+      .then(() => {
+        markSaved();
+        broadcastLive({ type: "refresh" }); // sync spectators to the persisted positions
       })
       .catch(() => setSave("error"));
   }, [boardId, markSaving, markSaved, broadcastLive]);
@@ -1310,12 +1306,8 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       if (!file.type.startsWith("image/")) return;
       const alt = file.name; // keep the original name for alt text even if we re-encode to .webp
       const upload = await optimizeImage(file);
-      const fd = new FormData();
-      fd.append("file", upload);
-      fd.append("boardId", boardId);
-      const res = await runSaving(fetch("/api/assets", { method: "POST", body: fd }));
-      if (!res || !res.ok) return;
-      const { id: assetId } = (await res.json()) as { id: string };
+      const assetId = await runSaving(uploadAsset(boardId, upload));
+      if (!assetId) return;
       useCanvasStore.getState().pushHistory();
       const created = await runSaving(createNode(boardId, "image", pos, { assetId, alt }));
       if (created) addNode(toRFNode(created));
@@ -1329,6 +1321,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       const created = await runSaving(createNode(boardId, "link", pos, { url, ...(image ? { image } : {}) }));
       if (!created) return;
       addNode(toRFNode(created));
+      if (!HOSTED) return; // reading another site's title and image needs a server
       try {
         const res = await fetch(`/api/unfurl?url=${encodeURIComponent(url)}`);
         if (res.ok) {
@@ -1864,7 +1857,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           })),
         ],
       });
-      groups.push({
+      if (HOSTED) groups.push({
         heading: "Versions",
         items: [
           { id: "save-version", label: "Save a version (snapshot)", keywords: "history backup", icon: <History size={16} />, run: saveVersionNow },
@@ -2157,7 +2150,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
             trigger={<MoreHorizontal size={16} />}
           >
             <ul role="menu" className="py-1">
-              {canEdit && (
+              {canEdit && HOSTED && (
                 <li role="none">
                   <Link role="menuitem" href={`/boards/${boardId}/share`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Share2 size={15} /> Share</span></Link>
                 </li>
@@ -2167,12 +2160,12 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
                   <Link role="menuitem" href={`/boards/${boardId}/members`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><Users size={15} /> Members</span></Link>
                 </li>
               )}
-              {canEdit && (
+              {canEdit && HOSTED && (
                 <li role="none">
                   <Link role="menuitem" href={`/boards/${boardId}/history`} onClick={closeRailMenu} className="block w-full px-3 py-1.5 text-left transition-colors hover:bg-surface-variant"><span className="flex items-center gap-2"><History size={15} /> History</span></Link>
                 </li>
               )}
-              <li role="none" className="my-1 border-t border-outline-variant" aria-hidden />
+              {HOSTED && <li role="none" className="my-1 border-t border-outline-variant" aria-hidden />}
               <MenuItem onClick={() => { void exportPng(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PNG</span></MenuItem>
               <MenuItem onClick={() => { void exportSvg(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export SVG</span></MenuItem>
               <MenuItem onClick={() => { void exportPdf(getNodes(), title); closeRailMenu(); }}><span className="flex items-center gap-2"><Download size={15} /> Export PDF</span></MenuItem>
@@ -2185,7 +2178,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         </button>
 
         {/* RIGHT: moderate/stream · suggestions · collab · focused · view-only */}
-        {canEdit && (
+        {canEdit && HOSTED && (
           <div className="pointer-events-auto ml-auto flex items-center gap-0.5 rounded-control border border-outline-variant bg-surface-container/95 p-0.5 shadow-elev-1 backdrop-blur" title="Moderation: review pending suggestions. Stream: clean board for broadcast (only approved show).">
             <button
               onClick={() => setStreamView(false)}
@@ -2201,7 +2194,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
             </button>
           </div>
         )}
-        {canEdit && !streamView && (
+        {canEdit && HOSTED && !streamView && (
           <button
             onClick={() => setReviewOpen((o) => !o)}
             className={`pointer-events-auto relative flex items-center gap-1 rounded-control border px-2.5 py-1.5 text-sm shadow-elev-1 backdrop-blur transition active:scale-[.97] ${reviewOpen || pendingCount > 0 ? "border-tertiary/50 bg-tertiary-container/90 text-on-tertiary-container" : "border-outline-variant bg-surface-container/95 text-on-surface-variant hover:text-on-surface"} ${canEdit ? "" : "ml-auto"}`}
@@ -2306,11 +2299,11 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
                 if (e.key === "Enter") submitLink();
                 if (e.key === "Escape") setLinkOpen(false);
               }}
-              placeholder="Image URL (optional — overrides the preview)"
+              placeholder={HOSTED ? "Image URL (optional — overrides the preview)" : "Image URL (optional)"}
               className="mb-3 w-full rounded-control border border-outline-variant bg-surface px-2.5 py-1.5 text-sm text-on-surface outline-none focus-visible:border-primary"
             />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-on-surface-variant">Auto-fetches a preview; image overrides it.</span>
+              <span className="text-xs text-on-surface-variant">{HOSTED ? "Auto-fetches a preview; image overrides it." : "Select the card to give it a title."}</span>
               <div className="flex gap-2">
                 <button onClick={() => setLinkOpen(false)} className="rounded-control px-3 py-1.5 text-sm text-on-surface-variant transition hover:bg-surface-variant active:scale-[.97]">Cancel</button>
                 <button onClick={submitLink} className="rounded-control bg-primary px-3 py-1.5 text-sm font-medium text-on-primary transition hover:opacity-90 active:scale-[.97]">Add</button>

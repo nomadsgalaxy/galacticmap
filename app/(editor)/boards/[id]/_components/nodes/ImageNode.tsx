@@ -5,7 +5,7 @@ import { NodeResizer, type NodeProps } from "@xyflow/react";
 import { Crop, Check, RotateCcw, ZoomIn } from "lucide-react";
 import { NodeHandles } from "./NodeHandles";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { assetUrl, updateNodeData } from "@/app/lib/board-client";
 import { RotateHandle } from "./RotateHandle";
 import { NodeVarLabel } from "./NodeVarLabel";
 
@@ -86,7 +86,7 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
         {assetId ? (
           // eslint-disable-next-line @next/next/no-img-element -- canvas tile, not a layout image
           <img
-            src={`/api/assets/${assetId}`}
+            src={assetUrl(assetId)}
             alt={alt}
             draggable={false}
             decoding="async"

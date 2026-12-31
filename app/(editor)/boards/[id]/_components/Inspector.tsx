@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import { Type, Image as ImageIcon, Palette, Link2, Spline, ArrowLeftRight, type LucideIcon } from "lucide-react";
 import { useCanvasStore } from "../_store/canvasStore";
-import { swapEdgeEnds, updateEdgeLabel, updateEdgeStyle, updateNodeData } from "../actions";
+import { swapEdgeEnds, updateEdgeLabel, updateEdgeStyle, updateNodeData } from "@/app/lib/board-client";
 
 type NodeData = {
   alt?: string;

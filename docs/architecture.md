@@ -84,6 +84,22 @@ specified in `docs/connector-routing.md`. Also here: `Inspector`, `CommandPalett
 Shared UI used outside the editor (theme picker, bug reporter, import button, invite form) is in
 `app/_components/`.
 
+The canvas never calls the server directly. Everything it saves or loads goes through
+`app/lib/board-client.ts`, which wraps the Server Actions and API routes.
+
+## Browser edition (`browser/`)
+
+A second, small Next.js app that builds to static files (`npm run build:browser`) and reuses the canvas above.
+It's separate because the main app's Server Actions, API routes and auth can't be exported statically.
+
+- `board-client.ts` replaces `app/lib/board-client.ts` through a path alias in `browser/tsconfig.json`. It has the
+  same exports, saved to IndexedDB. Add an export to one and you need it in the other. `HOSTED` is false there, and
+  the canvas uses it to hide what needs a server.
+- `db.ts` is the IndexedDB layer: one record per board, one per image.
+- `board-file.ts` writes and reads the export file. Imports are untrusted, so every field is checked there. Tested in
+  `scripts/test-board-file.mjs` (`npm run test:browser`).
+- A board opens at `/board/#<id>`, because a static host can't serve a page per board.
+
 ## Data (`prisma/schema.prisma`)
 
 Users and boards: `User`, `Board`, `BoardMembership`, `Invitation`. Board content: `Node`, `Edge`,
