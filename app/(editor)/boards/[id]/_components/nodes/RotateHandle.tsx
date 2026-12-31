@@ -3,7 +3,7 @@
 import { memo, useCallback } from "react";
 import { RotateCw } from "lucide-react";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { updateNodeData } from "@/app/lib/board-client";
 
 // Snap to the nearest multiple of 45deg when the pointer is within this many degrees of it, so
 // 0/45/90/... lock magnetically while small intentional tilts (e.g. 7deg) are preserved.

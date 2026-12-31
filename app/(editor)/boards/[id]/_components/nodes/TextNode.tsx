@@ -9,7 +9,7 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { updateNodeData } from "@/app/lib/board-client";
 import { RotateHandle } from "./RotateHandle";
 import { VAR_DEF_RE, parseVarValue } from "../../../../../lib/variables";
 

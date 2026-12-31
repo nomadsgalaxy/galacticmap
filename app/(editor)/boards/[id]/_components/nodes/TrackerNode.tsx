@@ -10,7 +10,7 @@ import { Plus, X, Sigma } from "lucide-react";
 import { NodeHandles } from "./NodeHandles";
 import { RotateHandle } from "./RotateHandle";
 import { useCanvasStore } from "../../_store/canvasStore";
-import { updateNodeData } from "../../actions";
+import { updateNodeData } from "@/app/lib/board-client";
 import { useVariables } from "../VariablesContext";
 import { aggregate, formatVar, renderTrackerLine } from "../../../../../lib/variables";
 

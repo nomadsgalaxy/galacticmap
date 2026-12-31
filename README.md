@@ -45,6 +45,22 @@ Optional integrations (GitHub/GitLab OAuth, an Anthropic API key for the AI feat
 
 For production: `npm run build` then `npm run start`. Uploaded images and the SQLite database both live under `data/` — back up that one folder.
 
+## Browser edition
+
+The browser edition is the same canvas as a static site, for trying Galactic Map or keeping a few boards without running a server. There are no accounts, and your boards stay in your own browser.
+
+```bash
+npm install
+npm run preview:browser       # http://localhost:4173/galacticmap/
+```
+
+`npm run build:browser` writes the site to `browser/out`, ready for any static host. It expects to live under `/galacticmap/`. Set `BASE_PATH` when you build to change that, for example `BASE_PATH=/boards`, or `BASE_PATH=` for the root of a domain. The workflow in `.github/workflows/pages.yml` builds it and publishes it to GitHub Pages from `main`.
+
+- **Boards live only in that browser.** Clearing the browsing data deletes them, so use Export on the board list as your backup. The file includes the images.
+- **What's left out:** accounts, live collaboration, public shares and suggestions, AI features, the API, MCP, version history, the Galaxy view and automatic link previews. They all need the server.
+- **Moving boards:** both editions use the same export file, so a board can move either way. Groups are the exception: the hosted edition doesn't export or import them yet.
+- **Use one tab per board.** Two tabs on the same board don't see each other's changes, and an undo in one can overwrite the other.
+
 ## Docs
 
 - [`docs/architecture.md`](docs/architecture.md): how the code is laid out.

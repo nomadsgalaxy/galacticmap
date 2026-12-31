@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Scan this folder even when the build starts elsewhere (the browser edition builds from browser/). */
+@source "./";
 
 /* ── Material 3 system color roles (default seed #6d28d9). ──
    Runtime theming (ThemeForge) overrides these --md-sys-color-* vars on :root.

@@ -1,0 +1,42 @@
+// Everything the canvas saves or loads goes through this module. This is the hosted edition's version: Server
+// Actions and API routes. The browser edition (browser/) swaps in browser/board-client.ts, which has the same
+// exports backed by IndexedDB, so an export added here needs one there too.
+import type { GroupDTO as Group } from "@/app/lib/tag-actions";
+
+export {
+  createNode, createEdge, deleteElements, reconnectEdge, setNodeParent, swapEdgeEnds, syncBoardGraph,
+  toggleCollapse, updateEdgeLabel, updateEdgeStyle, updateNodeData,
+} from "@/app/(editor)/boards/[id]/actions";
+export { generateMap, expandNodeAI, summarizeBranch } from "@/app/lib/ai-actions";
+export { saveVersion } from "@/app/lib/version-actions";
+export { addTagsToNodes, createGroup, deleteGroup, updateGroup } from "@/app/lib/tag-actions";
+export { renameBoard } from "@/app/lib/board-actions";
+export { acceptSuggestion, discardSuggestionItems } from "@/app/lib/share-actions";
+export type GroupDTO = Group;
+
+/** True when there's a server: sharing, suggestions, versions, collaboration and link previews need one. */
+export const HOSTED: boolean = true;
+
+export type NodePosition = { id: string; x: number; y: number; width?: number; height?: number; zIndex?: number };
+
+export async function savePositions(boardId: string, positions: NodePosition[]): Promise<void> {
+  const res = await fetch(`/api/boards/${boardId}/graph`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ positions }),
+    keepalive: true,
+  });
+  if (!res.ok) throw new Error("Could not save positions");
+}
+
+/** Store an image and return its asset id, or null when it was refused. */
+export async function uploadAsset(boardId: string, file: File): Promise<string | null> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("boardId", boardId);
+  const res = await fetch("/api/assets", { method: "POST", body: fd });
+  if (!res.ok) return null;
+  return ((await res.json()) as { id: string }).id;
+}
+
+export const assetUrl = (assetId: string): string => `/api/assets/${assetId}`;
