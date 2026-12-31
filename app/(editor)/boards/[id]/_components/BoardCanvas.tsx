@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft, ArrowUp, ArrowRight, ArrowDown, Type, Palette, Image as ImageIcon, Link2, Table2, Undo2, Redo2, Check, Command as CommandIcon,
   Sparkles, Loader2, History, Tags, Group as GroupIcon, Spline, Trash2, MessageSquare, X, ShieldCheck, Tv, Sigma,
-  Plus, Search, Hash, MoreHorizontal, Share2, Users, Download,
+  Plus, Search, Hash, MoreHorizontal, Share2, Users, Download, LayoutGrid,
 } from "lucide-react";
 import {
   ReactFlow,
@@ -54,9 +54,10 @@ import {
   savePositions, uploadAsset, generateMap, expandNodeAI, summarizeBranch, saveVersion,
   addTagsToNodes, createGroup, deleteGroup, updateGroup, renameBoard, acceptSuggestion, discardSuggestionItems, type GroupDTO,
 } from "@/app/lib/board-client";
-import { sizeOf } from "@/app/lib/board-layout";
+import { sizeOf, union } from "@/app/lib/board-layout";
 import { graphChanges } from "@/app/lib/graph-changes";
 import { imageCardSize, packImages, spotNear } from "@/app/lib/place-cards";
+import { tidy } from "@/app/lib/tidy";
 import type { SnapshotNode, SnapshotEdge } from "@/app/lib/types";
 
 // A live public suggestion overlaid as ghosts: one anonymous author's working sub-graph (inert; never
@@ -88,6 +89,7 @@ const edgeTypes = { animated: AnimatedEdge, tree: TreeEdge };
 const CLOUD_PAD = 28;
 // Stable inline-prop identities (hoisted so they don't churn React Flow on every render).
 const SNAP_GRID: [number, number] = [4, 4]; // gentle grid; alignment guides do the heavy lifting
+const LOST_SPAN = 30_000; // a board wider than this can't be read with everything on screen
 const ALIGN_THRESHOLD = 6; // flow-unit distance within which a dragged node snaps to a neighbor's edge/center
 const DEFAULT_EDGE_OPTIONS = { type: "animated", animated: false } as const;
 const PRO_OPTIONS = { hideAttribution: true } as const;
@@ -387,7 +389,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   const applyingRemote = useRef(false);
   const cursorThrottle = useRef(0);
   const [save, setSave] = useState<SaveStatus>("idle");
-  const [imageNotice, setImageNotice] = useState<{ text: string; retry?: PlacedImage[] } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; retry?: PlacedImage[]; action?: "undo" | "tidy" } | null>(null);
   const loaded = useCanvasStore((s) => s.initialized && s.boardId === boardId);
   const [menu, setMenu] = useState<Menu>(null);
   // Compact icon-rail: which single dropdown/popover is open (Add / More / Search / Tag-filter).
@@ -969,6 +971,14 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   // Edges whose custom waypoints were translated during the current drag (both endpoints moved together);
   // persisted on drag stop so hand-placed bends ride along with a moved group / multi-selection.
   const shiftedEdges = useRef<Set<string>>(new Set());
+  const saveBends = useCallback(() => {
+    const { edges: es } = useCanvasStore.getState();
+    for (const id of shiftedEdges.current) {
+      const waypoints = (es.find((e) => e.id === id)?.data as { waypoints?: { x: number; y: number }[] } | undefined)?.waypoints;
+      if (waypoints) void updateEdgeStyle(boardId, id, { data: { waypoints } });
+    }
+    shiftedEdges.current = new Set();
+  }, [boardId]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bursting = useRef(false);
 
@@ -1366,7 +1376,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       let why = "";
       let added = 0;
       markSaving();
-      setImageNotice({ text: items.length === 1 ? "Adding your image…" : `Adding ${items.length} images…` });
+      setNotice({ text: items.length === 1 ? "Adding your image…" : `Adding ${items.length} images…` });
       for (const it of items) {
         try {
           const assetId = await uploadAsset(boardId, await optimizeImage(it.file));
@@ -1385,7 +1395,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         markSaved();
         broadcastLive({ type: "refresh" });
       } else setSave(unsaved.current ? "error" : "idle");
-      setImageNotice(failed.length ? { text: `Couldn't add ${imageNames(failed.map((f) => f.file))}. ${why}`, retry: failed } : null);
+      setNotice(failed.length ? { text: `Couldn't add ${imageNames(failed.map((f) => f.file))}. ${why}`, retry: failed } : null);
     },
     [boardId, addNode, markSaving, markSaved, broadcastLive],
   );
@@ -1395,7 +1405,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     async (files: File[], at?: { x: number; y: number }) => {
       const images = files.filter((f) => IMAGE_TYPES.includes(f.type));
       if (images.length === 0) {
-        if (files.length) setImageNotice({ text: `Couldn't add ${imageNames(files)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+        if (files.length) setNotice({ text: `Couldn't add ${imageNames(files)}. Only PNG, JPEG, GIF and WebP images are supported.` });
         return;
       }
       const sizes = await Promise.all(images.map(readImageSize));
@@ -1406,7 +1416,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       })));
       const skipped = files.filter((f) => !images.includes(f));
       if (skipped.length) {
-        setImageNotice((n) => n ?? { text: `Skipped ${imageNames(skipped)}. Only PNG, JPEG, GIF and WebP images are supported.` });
+        setNotice((n) => n ?? { text: `Skipped ${imageNames(skipped)}. Only PNG, JPEG, GIF and WebP images are supported.` });
       }
     },
     [placeImages, showSpot],
@@ -1499,6 +1509,55 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
   }, [boardId, runSaving, collabOn]);
   const doUndo = useCallback(() => saveStep("undo"), [saveStep]);
   const doRedo = useCallback(() => saveStep("redo"), [saveStep]);
+
+  // With two or more cards selected it tidies those, otherwise the whole board.
+  const tidyUp = useCallback(() => {
+    flush(); // so this is its own step in the undo history
+    const { nodes: all, edges: links } = useCanvasStore.getState();
+    const selected = all.filter((n) => n.selected);
+    const chosen = selected.length > 1 ? selected : all;
+    const rect = (n: Node) => ({ id: n.id, ...n.position, ...nodeSize(n) });
+    const spots = tidy(
+      chosen.map(rect),
+      [
+        ...links.map((e) => [e.source, e.target]),
+        ...chosen.flatMap((n) => { const p = treeOf(n).parentId; return p ? [[p, n.id]] : []; }),
+        ...groups.map((g) => g.nodeIds),
+      ],
+      all.filter((n) => !chosen.includes(n)).map(rect),
+    );
+    if (spots.size === 0) {
+      setNotice({ text: "Nothing to tidy. Connected and grouped cards stay how you arranged them." });
+    } else {
+      handleNodesChange([...spots].map(([id, position]) => ({ id, type: "position" as const, position })));
+      // Bends in a connector only make sense if both ends moved together.
+      for (const e of links) {
+        const bends = (e.data as { waypoints?: unknown[] } | undefined)?.waypoints;
+        if (bends?.length && !shiftedEdges.current.has(e.id) && (spots.has(e.source) || spots.has(e.target))) {
+          useCanvasStore.getState().updateEdge(e.id, { data: { waypoints: [] } });
+          shiftedEdges.current.add(e.id);
+        }
+      }
+      saveBends();
+      flush();
+      setNotice({ text: `Tidied ${spots.size} ${spots.size === 1 ? "card" : "cards"}.`, action: "undo" });
+    }
+    setTimeout(() => void fitView({ nodes: chosen.map((n) => ({ id: n.id })), duration: 400, padding: 0.15, maxZoom: 1 }), 30);
+  }, [flush, groups, handleNodesChange, saveBends, fitView]);
+
+  // The Undo in the notice means this tidy, so take it away before it could mean something else.
+  useEffect(() => {
+    if (notice?.action !== "undo") return;
+    const { past } = useCanvasStore.getState();
+    return useCanvasStore.subscribe((s) => { if (s.past !== past) setNotice(null); });
+  }, [notice]);
+
+  // A card dragged far away leaves the board looking blank when it opens. Say so, and offer the way back.
+  useEffect(() => {
+    if (!canEdit || !loaded) return;
+    const all = union(useCanvasStore.getState().nodes.map((n) => ({ ...n.position, ...nodeSize(n) })));
+    if (all && Math.max(all.w, all.h) > LOST_SPAN) setNotice({ text: "Some cards are very far apart, so they're hard to find.", action: "tidy" });
+  }, [canEdit, loaded]);
 
   // Edits save as they happen, so this only has work to do after one failed: send everything here again.
   const retryFailedSaves = useCallback(async () => {
@@ -1930,6 +1989,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         items: [
           { id: "undo", label: "Undo", hint: k("Z"), icon: <Undo2 size={16} />, run: doUndo },
           { id: "redo", label: "Redo", hint: k("⇧Z"), icon: <Redo2 size={16} />, run: doRedo },
+          { id: "tidy", label: selectedIds.length > 1 ? `Tidy up ${selectedIds.length} selected cards` : "Tidy up the board", keywords: "arrange align layout grid pack lost far", icon: <LayoutGrid size={16} />, run: tidyUp },
           ...(selectedNode
             ? [{ id: "focus-sel", label: "Focus selected branch", keywords: "focus mode", run: () => focusBranch(selectedNode.id) }]
             : []),
@@ -1986,7 +2046,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       : [];
     groups.push({ heading: "Go to node", items: nodeItems });
     return groups;
-  }, [canEdit, aiEnabled, nodes, paletteOpen, selectedNode, selectedIds, focusedId, addTile, openImagePicker, openLinkPopover, openAi, runExpandNode, runSummarize, doUndo, doRedo, focusBranch, fitView, getNodes, title, jumpToNode, saveVersionNow, router, boardId, openTagPopover, groupSelection, selectTag, tagCounts, k]);
+  }, [canEdit, aiEnabled, nodes, paletteOpen, selectedNode, selectedIds, focusedId, tidyUp, addTile, openImagePicker, openLinkPopover, openAi, runExpandNode, runSummarize, doUndo, doRedo, focusBranch, fitView, getNodes, title, jumpToNode, saveVersionNow, router, boardId, openTagPopover, groupSelection, selectTag, tagCounts, k]);
 
   // Suggestions only come in on a published board, so there's nothing to moderate before that.
   const moderating = canEdit && HOSTED && (published || suggestions.length > 0);
@@ -2045,15 +2105,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         onNodeDragStop={() => {
           draggingNode.current = false;
           setGuides({}); // clear alignment guide lines
-          // Persist any waypoints that rode along with the moved group/selection during this drag.
-          if (shiftedEdges.current.size) {
-            const st = useCanvasStore.getState();
-            for (const id of shiftedEdges.current) {
-              const wp = (st.edges.find((x) => x.id === id)?.data as { waypoints?: { x: number; y: number }[] } | undefined)?.waypoints;
-              if (wp) void updateEdgeStyle(boardId, id, { data: { waypoints: wp } });
-            }
-            shiftedEdges.current = new Set();
-          }
+          saveBends();
         }}
         onNodeContextMenu={(e, n) => {
           if (!canEdit) return;
@@ -2171,6 +2223,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
           <RailGroup>
             <IconButton label={`Undo (${k("Z")})`} onClick={doUndo}><Undo2 size={16} /></IconButton>
             <IconButton label={`Redo (${k("⇧Z")})`} onClick={doRedo}><Redo2 size={16} /></IconButton>
+            <IconButton label={selectedIds.length > 1 ? `Tidy up ${selectedIds.length} selected cards` : "Tidy up the board"} onClick={tidyUp} disabled={nodes.length < 2}><LayoutGrid size={16} /></IconButton>
           </RailGroup>
         )}
 
@@ -2341,19 +2394,24 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         )}
       </div>
 
-      {canEdit && loaded && nodes.length === 0 && !imageNotice && !linkOpen && (
+      {canEdit && loaded && nodes.length === 0 && !notice && !linkOpen && (
         <EmptyBoard onImages={() => openImagePicker()} onText={() => void addTile("text")} onLink={() => openLinkPopover()} />
       )}
-      {imageNotice && (
+      {notice && (
         <div
-          role={imageNotice.retry ? "alert" : "status"}
+          role={notice.retry ? "alert" : "status"}
           className="absolute inset-x-3 bottom-8 z-30 mx-auto flex max-w-lg items-center gap-3 rounded-panel border border-outline-variant bg-surface-container p-3 text-sm text-on-surface shadow-elev-3"
         >
-          <p className="min-w-0 flex-1 break-words">{imageNotice.text}</p>
-          {imageNotice.retry && (
-            <button onClick={() => void placeImages(imageNotice.retry!)} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">Try again</button>
+          <p className="min-w-0 flex-1 break-words">{notice.text}</p>
+          {notice.retry && (
+            <button onClick={() => void placeImages(notice.retry!)} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">Try again</button>
           )}
-          <button onClick={() => setImageNotice(null)} className="rounded-control px-2 py-1 text-on-surface-variant hover:underline">Dismiss</button>
+          {notice.action && (
+            <button onClick={() => { setNotice(null); if (notice.action === "undo") doUndo(); else tidyUp(); }} className="rounded-control px-2 py-1 font-medium text-primary hover:underline">
+              {notice.action === "undo" ? "Undo" : "Tidy up"}
+            </button>
+          )}
+          <button onClick={() => setNotice(null)} className="rounded-control px-2 py-1 text-on-surface-variant hover:underline">Dismiss</button>
         </div>
       )}
 
@@ -2368,6 +2426,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
               )}
               <MenuItem onClick={() => { focusBranch(menu.nodeId!); setMenu(null); }}>Focus branch</MenuItem>
               <MenuItem onClick={() => { openTagPopover(branchIds(menu.nodeId!)); setMenu(null); }}>Tag branch…</MenuItem>
+              {selectedIds.length > 1 && <MenuItem onClick={() => { tidyUp(); setMenu(null); }}>Tidy up selection ({selectedIds.length})</MenuItem>}
               {selectedIds.length > 1 && <MenuItem onClick={() => { openTagPopover(selectedIds); setMenu(null); }}>Tag selection ({selectedIds.length})…</MenuItem>}
               {menuTree?.parentId && <MenuItem onClick={() => { detachNode(menu.nodeId!); setMenu(null); }}>Detach from parent</MenuItem>}
               {selectedNode && selectedNode.id !== menu.nodeId && <MenuItem onClick={() => { attachToSelected(menu.nodeId!); setMenu(null); }}>Make child of selected node</MenuItem>}
