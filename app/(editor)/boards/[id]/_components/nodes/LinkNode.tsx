@@ -6,6 +6,7 @@ import { NodeHandles } from "./NodeHandles";
 import { useCanvasStore } from "../../_store/canvasStore";
 import { RotateHandle } from "./RotateHandle";
 import { NodeVarLabel } from "./NodeVarLabel";
+import { linkHref } from "../../../../../lib/link-url";
 
 export const LinkNode = memo(function LinkNode({ id, data, selected }: NodeProps) {
   const d = data as {
@@ -19,6 +20,7 @@ export const LinkNode = memo(function LinkNode({ id, data, selected }: NodeProps
     showVars?: boolean;
   };
   const url = d.url ?? "";
+  const href = linkHref(url);
   const rotation = Number(d.rotation ?? 0);
   const varText = String(d.varText ?? "");
   const showVars = Boolean(d.showVars);
@@ -33,7 +35,7 @@ export const LinkNode = memo(function LinkNode({ id, data, selected }: NodeProps
   // Open on DOUBLE-click only, so a single click / drag just moves & selects the node. The dblclick
   // is a user gesture, so window.open isn't popup-blocked; noopener,noreferrer prevents tabnabbing.
   const open = () => {
-    if (url) window.open(url, "_blank", "noopener,noreferrer");
+    if (href) window.open(href, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -42,7 +44,7 @@ export const LinkNode = memo(function LinkNode({ id, data, selected }: NodeProps
         e.stopPropagation();
         open();
       }}
-      title={url ? "Double-click to open" : undefined}
+      title={href ? "Double-click to open" : undefined}
       style={{ transform: rotation ? `rotate(${rotation}deg)` : undefined, transformOrigin: "center" }}
       className={`group relative w-[260px] cursor-default rounded-panel border bg-surface shadow-elev-1 ${
         selected ? "border-primary ring-2 ring-primary/40" : "border-outline-variant"
