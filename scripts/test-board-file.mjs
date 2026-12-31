@@ -64,7 +64,9 @@ for (const url of ["javascript:alert(1)", " java\nscript:alert(1)", "data:text/h
   const { board: b } = await importWith((d) => { d.nodes[3].data.url = url; });
   assert.equal(b.nodes[3].data.url, undefined, `dropped: ${url}`);
 }
-assert.equal((await importWith((d) => { d.nodes[3].data.url = "example.com"; })).board.nodes[3].data.url, "example.com");
+for (const url of ["example.com", "localhost:3000", "see the notes"]) {
+  assert.equal((await importWith((d) => { d.nodes[3].data.url = url; })).board.nodes[3].data.url, url);
+}
 
 const svg = btoa('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
 await refused((d) => { d.assets[0].dataBase64 = svg; }, /Only PNG/); // still says mimeType image/png

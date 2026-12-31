@@ -12,6 +12,7 @@ import {
   type Node,
   type Edge,
   type NodeChange,
+  type NodeProps,
   type EdgeChange,
   type Connection,
 } from "@xyflow/react";
@@ -34,7 +35,8 @@ import { useColorMode } from "@/app/_components/useColorMode";
 // identically. When suggestions are open, guests get the same node tools, and their additions are
 // persisted LIVE (no "Submit") as a pending suggestion that appears as a ghost on the owner's board.
 // Guests keep editing/moving their items until a moderator accepts or discards them.
-const nodeTypes = { text: TextNode, swatch: SwatchNode, image: ImageNode, link: LinkNode, spreadsheet: SpreadsheetNode, tracker: TrackerNode, cloud: CloudNode };
+const PublishedLink = (props: NodeProps) => <LinkNode {...props} asLink />;
+const nodeTypes = { publishedLink: PublishedLink, text: TextNode, swatch: SwatchNode, image: ImageNode, link: LinkNode, spreadsheet: SpreadsheetNode, tracker: TrackerNode, cloud: CloudNode };
 const CLOUD_PAD = 28; // matches the editor's cloud padding so public group regions look identical
 const edgeTypes = { animated: AnimatedEdge };
 
@@ -342,7 +344,9 @@ function PublicBoard({ secret, snapshot, embed }: { secret: string; snapshot: Sh
   const nodes: Node[] = useMemo(() => {
     const live: Node[] = graph.nodes.map((n) => ({
       id: n.id,
-      type: n.type,
+      // Only what the owner published opens on click. Pending suggestions keep the plain card.
+      type: n.type === "link" ? "publishedLink" : n.type,
+      className: "gb-published",
       position: { x: n.x, y: n.y },
       data: n.data,
       zIndex: n.zIndex, // honor editor "bring to front / send to back" on the public board

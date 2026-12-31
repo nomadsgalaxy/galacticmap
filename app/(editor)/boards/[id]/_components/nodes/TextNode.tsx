@@ -34,6 +34,7 @@ const SANITIZE_SCHEMA = {
       "data-var",
     ],
   },
+  protocols: { ...defaultSchema.protocols, href: ["http", "https", "mailto"] },
 };
 
 // Escape any HTML-special characters in a value so the injected span can't smuggle markup.

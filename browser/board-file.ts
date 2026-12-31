@@ -3,6 +3,7 @@
 import { z } from "zod";
 import type { BoardExport } from "@/app/lib/board-io";
 import type { GroupDTO } from "@/app/lib/tag-actions";
+import { linkHref } from "@/app/lib/link-url";
 import { NODE_TYPES, parseNodeData, type SnapshotEdge, type SnapshotNode } from "@/app/lib/types";
 
 export type LocalBoard = {
@@ -133,16 +134,6 @@ const BoardFile = z.object({
   assets: z.array(z.object({ id, dataBase64: z.string() })).default([]),
 });
 
-// Double-clicking a link card opens its URL, so a script URL must not get in. Something that isn't a full URL
-// ("example.com") is only text and stays.
-function isUnsafeUrl(url: unknown): boolean {
-  try {
-    return !["http:", "https:", "mailto:", "tel:"].includes(new URL(String(url)).protocol);
-  } catch {
-    return false;
-  }
-}
-
 /** Validate an export file and rebuild it as a new board. Every id is new, so it can't touch existing boards. */
 export async function unpackBoard(text: string): Promise<{ board: LocalBoard; assets: LocalAsset[] }> {
   let json: unknown;
@@ -200,7 +191,8 @@ export async function unpackBoard(text: string): Promise<{ board: LocalBoard; as
     }
     // An image missing from the file keeps its card, pointing at nothing.
     if (n.type === "image") data.assetId = assetIds.get(String(data.assetId)) ?? crypto.randomUUID();
-    if (n.type === "link" && isUnsafeUrl(data.url)) delete data.url;
+    // Drop script links and the like. Text that isn't a URL at all can't be opened, so it stays.
+    if (n.type === "link" && URL.canParse(String(data.url)) && !linkHref(String(data.url))) delete data.url;
     return {
       id: nodeIds.get(n.id)!, type: n.type, parentId: parentOf(n), layout: n.layout, collapsed: n.collapsed, order: n.order,
       x: n.posX ?? 0, y: n.posY ?? 0, width: n.width ?? null, height: n.height ?? null, zIndex: n.zIndex, data,
