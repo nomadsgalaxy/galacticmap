@@ -112,7 +112,7 @@ async function Dashboard() {
                     <span className="rounded bg-secondary-container px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-on-secondary-container">
                       {role}
                     </span>
-                    <span className="text-xs tabular-nums text-on-surface-variant">{b._count.nodes} items</span>
+                    <span className="text-xs tabular-nums text-on-surface-variant">{b._count.nodes} {b._count.nodes === 1 ? "item" : "items"}</span>
                   </div>
                   <h2 className="truncate font-medium text-on-surface">{b.title}</h2>
                   <p className="mt-1 text-xs text-on-surface-variant">

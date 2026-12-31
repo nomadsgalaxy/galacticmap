@@ -121,6 +121,7 @@ export const ImageNode = memo(function ImageNode({ id, data, selected }: NodePro
                   value={zoom}
                   onChange={(e) => apply({ zoom: Number(e.target.value) })}
                   onPointerUp={(e) => persist({ zoom: Number((e.target as HTMLInputElement).value) })}
+                  onKeyUp={(e) => persist({ zoom: Number((e.target as HTMLInputElement).value) })}
                   className="nodrag h-1 w-20 cursor-pointer accent-primary"
                 />
               </label>

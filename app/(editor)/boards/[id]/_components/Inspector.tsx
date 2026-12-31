@@ -137,6 +137,7 @@ function NodeInspector({ boardId, node }: { boardId: string; node: Node }) {
               // live preview via the store; persist once on release so a drag isn't dozens of saves
               onChange={(e) => { const n = Number(e.target.value); setFontSize(n); setData(node.id, { fontSize: n }); }}
               onPointerUp={(e) => void updateNodeData(boardId, node.id, { fontSize: Number((e.target as HTMLInputElement).value) })}
+              onKeyUp={(e) => void updateNodeData(boardId, node.id, { fontSize: Number((e.target as HTMLInputElement).value) })}
               className="flex-1 accent-primary"
             />
             <span className="w-8 text-right text-[11px] tabular-nums text-on-surface-variant">{fontSize}px</span>

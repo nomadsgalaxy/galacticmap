@@ -33,6 +33,8 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
     listInvitations(id),
   ]);
 
+  const owners = members.filter((m) => m.role === "OWNER").length;
+
   return (
     <>
       <PageHeader back={`/boards/${id}`} backLabel="Back to board" title={`Members · ${meta?.title}`} />
@@ -49,46 +51,52 @@ async function Members({ params }: { params: Promise<{ id: string }> }) {
               <div className="truncate text-sm text-on-surface">{m.user.name ?? m.user.email}</div>
               <div className="truncate text-xs text-on-surface-variant">{m.user.email}</div>
             </div>
-            <form
-              action={async (fd: FormData) => {
-                "use server";
-                await changeMemberRole(id, m.userId, String(fd.get("role")));
-              }}
-              className="flex items-center gap-1"
-            >
-              <select
-                name="role"
-                defaultValue={m.role}
-                className="rounded-control border border-outline-variant bg-surface px-2 py-1 text-xs text-on-surface outline-none focus-visible:border-primary"
-              >
-                <option value="OWNER">Owner</option>
-                <option value="TEAM">Team</option>
-                <option value="VISITOR">Visitor</option>
-              </select>
-              <button className="rounded px-2 py-1 text-xs font-medium text-primary transition hover:bg-surface-variant">Update</button>
-            </form>
-            {m.userId !== userId && (
-              <form
-                action={async () => {
-                  "use server";
-                  await transferOwnership(id, m.userId);
-                }}
-              >
-                <button className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-surface-variant">
-                  Make owner
-                </button>
-              </form>
+            {m.role === "OWNER" && owners === 1 ? (
+              <span className="text-xs text-on-surface-variant">Only owner. Make someone else an owner to change this.</span>
+            ) : (
+              <>
+                <form
+                  action={async (fd: FormData) => {
+                    "use server";
+                    await changeMemberRole(id, m.userId, String(fd.get("role")));
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <select
+                    name="role"
+                    defaultValue={m.role}
+                    className="rounded-control border border-outline-variant bg-surface px-2 py-1 text-xs text-on-surface outline-none focus-visible:border-primary"
+                  >
+                    <option value="OWNER">Owner</option>
+                    <option value="TEAM">Team</option>
+                    <option value="VISITOR">Visitor</option>
+                  </select>
+                  <button className="rounded px-2 py-1 text-xs font-medium text-primary transition hover:bg-surface-variant">Update</button>
+                </form>
+                {m.userId !== userId && (
+                  <form
+                    action={async () => {
+                      "use server";
+                      await transferOwnership(id, m.userId);
+                    }}
+                  >
+                    <button className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-surface-variant">
+                      Make owner
+                    </button>
+                  </form>
+                )}
+                <form
+                  action={async () => {
+                    "use server";
+                    await removeMember(id, m.userId);
+                  }}
+                >
+                  <button className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-error-container hover:text-on-error-container">
+                    Remove
+                  </button>
+                </form>
+              </>
             )}
-            <form
-              action={async () => {
-                "use server";
-                await removeMember(id, m.userId);
-              }}
-            >
-              <button className="rounded px-2 py-1 text-xs text-on-surface-variant hover:bg-error-container hover:text-on-error-container">
-                Remove
-              </button>
-            </form>
           </li>
         ))}
       </ul>

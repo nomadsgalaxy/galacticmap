@@ -95,6 +95,10 @@ const PRO_OPTIONS = { hideAttribution: true } as const;
 type Tree = { parentId: string | null; collapsed: boolean; order: number; hasChildren?: boolean };
 const treeOf = (n: Node): Tree => ((n.data as { _tree?: Tree })?._tree ?? { parentId: null, collapsed: false, order: 0 });
 
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest("button, a, summary");
+
 // Connect-arrow direction → which anchor handle the source leaves from / the new node enters on.
 const SIDE_HANDLE = { top: "t", right: "r", bottom: "b", left: "l" } as const;
 const OPP_HANDLE = { top: "b", right: "l", bottom: "t", left: "r" } as const;
@@ -1133,10 +1137,14 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
     const onHidden = () => {
       if (document.visibilityState === "hidden") flush();
     };
-    window.addEventListener("beforeunload", flush);
+    const onLeave = (e: BeforeUnloadEvent) => {
+      flush();
+      if (unsaved.current) e.preventDefault(); // the browser asks before closing over a failed save
+    };
+    window.addEventListener("beforeunload", onLeave);
     document.addEventListener("visibilitychange", onHidden);
     return () => {
-      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("beforeunload", onLeave);
       document.removeEventListener("visibilitychange", onHidden);
       flush();
     };
@@ -1572,10 +1580,12 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
         setFocusedId(null);
         setLinkOpen(false);
         setAiOpen(false);
+        // Deselecting is also the way out for someone on the keyboard: Tab is a shortcut while a card is selected.
+        // With focus on a card, React Flow deselects it, and would select it again if we got there first.
+        if (!isTyping(e.target) && !(e.target as Element | null)?.closest?.(".react-flow__node")) applyNodeSelection(new Set());
         return;
       }
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (isTyping(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -1586,7 +1596,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       } else if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         void duplicateNodes(useCanvasStore.getState().nodes.filter((n) => n.selected).map((n) => n.id));
-      } else if (!mod && !e.altKey && spawnKeyType(e.key) && !(e.target as HTMLElement | null)?.closest?.(".nokey") && useCanvasStore.getState().nodes.some((n) => n.selected)) {
+      } else if (!mod && !e.altKey && spawnKeyType(e.key) && !(e.key === "Tab" && (e.shiftKey || onControl(e.target))) && !(e.target as HTMLElement | null)?.closest?.(".nokey") && useCanvasStore.getState().nodes.some((n) => n.selected)) {
         // Arm directional spawn: hold a type key (Tab/C/L/S/V), then press an arrow to drop a CONNECTED
         // node of that type in that direction from the selected node (keyboard twin of the hover
         // connect-arrows). Requires NO Ctrl/Cmd/Alt (so Ctrl+C/V/S/L are untouched) and a selected node
@@ -1617,7 +1627,7 @@ function Canvas({ boardId, title, canEdit, canManageMembers, aiEnabled, meName, 
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", disarm);
     };
-  }, [canEdit, addImages, showSpotFor, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, retryFailedSaves]);
+  }, [canEdit, addImages, showSpotFor, doUndo, doRedo, duplicateNodes, spawnConnected, addLink, addTextNodeAt, addSwatchAt, flush, retryFailedSaves, applyNodeSelection]);
 
   // ── Search ──
   const matches = useMemo(() => {

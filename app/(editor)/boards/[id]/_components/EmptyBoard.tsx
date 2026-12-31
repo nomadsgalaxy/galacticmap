@@ -13,10 +13,10 @@ export function EmptyBoard({ onImages, onText, onLink }: { onImages: () => void;
         className="pointer-events-auto max-w-md rounded-panel border border-outline-variant bg-surface-container/95 p-6 text-center shadow-elev-2 backdrop-blur"
       >
         <h2 id="empty-board-title" className="text-lg font-semibold text-on-surface">Put something on your board</h2>
-        <p className="mb-4 mt-1 text-sm text-on-surface-variant">
+        <p className="mt-1 text-sm text-on-surface-variant pointer-coarse:hidden">
           Drop pictures anywhere, or paste a screenshot, a link or some text with {k("V")}.
         </p>
-        <div className="flex flex-wrap justify-center gap-2">
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button type="button" onClick={onImages} className={button}><ImageIcon size={16} /> Add images</button>
           <button type="button" onClick={onText} className={button}><Type size={16} /> Start with text</button>
           <button type="button" onClick={onLink} className={button}><Link2 size={16} /> Add a link</button>
